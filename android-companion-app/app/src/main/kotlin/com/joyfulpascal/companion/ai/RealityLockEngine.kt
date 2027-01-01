@@ -154,7 +154,6 @@ object RealityLockSolver {
   const val ASMR_MAX_EARLY_REFL_GAIN_01 = 0.14f
 
   const val MAX_WIRE_PAYLOAD_BYTES = 2048
-  const val MAX_LAN_SYNC_COMMANDS_PER_SEC = 5
 
   private val wireJson = Json { ignoreUnknownKeys = false }
   private val allowedWireKeys = setOf(

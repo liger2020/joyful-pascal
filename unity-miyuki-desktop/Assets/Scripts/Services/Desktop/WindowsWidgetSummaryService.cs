@@ -164,31 +164,12 @@ namespace JoyfulPascal.Desktop.Desktop
 
                 string json = JsonUtility.ToJson(summary, prettyPrint: true);
                 byte[] bytes = Encoding.UTF8.GetBytes(json);
-                string tmp = _summaryFilePath + ".tmp." + Guid.NewGuid().ToString("N");
-                try
-                {
-                    using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-                    {
-                        fs.Write(bytes, 0, bytes.Length);
-                        fs.Flush(flushToDisk: true);
-                    }
-                    if (File.Exists(_summaryFilePath))
-                    {
-                        File.Replace(tmp, _summaryFilePath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-                    }
-                    else
-                    {
-                        File.Move(tmp, _summaryFilePath);
-                    }
-                }
-                finally
-                {
-                    if (File.Exists(tmp)) SafeExecution.TryBestEffort(() => File.Delete(tmp));
-                }
+                AtomicFileHelper.WriteAllBytesAtomic(_summaryFilePath, bytes, writeThrough: true);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // Best-effort sidecar write; never crash main companion loop.
+                Debug.LogWarning($"[WindowsWidgetSummaryService] Sidecar summary write skipped: {ex.Message}");
             }
         }
 

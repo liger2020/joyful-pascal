@@ -43,7 +43,7 @@ namespace JoyfulPascal.Desktop.UI
     /// <summary>
     /// Builds compact frosted-glass Companion-mode pills for handing 3D props to Miyuki
     /// and inviting her between room anchors, clear of all existing HUD cards and docks.
-    /// Strictly free of Win32 P/Invoke.
+    /// Strictly free of native interop.
     /// </summary>
     internal static class InteractiveRoomAndPropsBuilder
     {
@@ -64,41 +64,18 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiView view,
             InteractiveRoomAndPropsView rpView)
         {
-            Image bar = DesktopUiTheme.CreateFrostedPanel(
-                "StudioCompanionPropBar",
-                parent,
-                theme,
-                DesktopUiTheme.FrostedGlassBg,
-                DesktopUiTheme.FrostedGlassBorder,
-                cornerRadius: 17f,
-                blurRadius: 6f,
-                raycastTarget: true,
-                blockAvatarDrag: true);
+            Image bar = StudioHudLayoutHelper.CreateFrostedHorizontalBar(
+                "StudioCompanionPropBar", parent, theme, new Vector2(1f, 0f),
+                new Vector2(-18f, 66f), new Vector2(314f, 34f),
+                17f, 6f, new RectOffset(6, 6, 5, 5), 4f);
 
             RectTransform rt = bar.rectTransform;
-            rt.anchorMin = new Vector2(1f, 0f);
-            rt.anchorMax = new Vector2(1f, 0f);
-            rt.pivot = new Vector2(1f, 0f);
-            rt.anchoredPosition = new Vector2(-18f, 66f);
-            rt.sizeDelta = new Vector2(314f, 34f);
-            rpView.PropBarGroup = bar.gameObject.AddComponent<CanvasGroup>();
-
-            HorizontalLayoutGroup hlg = ConfigureCompactRow(bar.gameObject);
-
-            rpView.PropTeaButton = DesktopUiTheme.CreateButton("PropTeaBtn", rt, theme, "Tea", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 10f, 52f, 24f, true, out rpView.PropTeaLabel);
-            DesktopUiTheme.AttachTooltip(rpView.PropTeaButton, "Hand Warm TeaCup", view);
-
-            rpView.PropSnackButton = DesktopUiTheme.CreateButton("PropSnackBtn", rt, theme, "Snack", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 58f, 24f, true, out rpView.PropSnackLabel);
-            DesktopUiTheme.AttachTooltip(rpView.PropSnackButton, "Offer Matcha Snack", view);
-
-            rpView.PropPlushButton = DesktopUiTheme.CreateButton("PropPlushBtn", rt, theme, "Plush", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 58f, 24f, true, out rpView.PropPlushLabel);
-            DesktopUiTheme.AttachTooltip(rpView.PropPlushButton, "Hand Shiba Plushie", view);
-
-            rpView.PropBookButton = DesktopUiTheme.CreateButton("PropBookBtn", rt, theme, "Book", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 54f, 24f, true, out rpView.PropBookLabel);
-            DesktopUiTheme.AttachTooltip(rpView.PropBookButton, "Hand Open Notebook", view);
-
-            rpView.PropUmbrellaButton = DesktopUiTheme.CreateButton("PropUmbrellaBtn", rt, theme, "Umb", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 56f, 24f, true, out rpView.PropUmbrellaLabel);
-            DesktopUiTheme.AttachTooltip(rpView.PropUmbrellaButton, "Hand Open Umbrella", view);
+            rpView.PropBarGroup = bar.GetComponent<CanvasGroup>();
+            rpView.PropTeaButton = CreateChip("PropTeaBtn", rt, theme, "Tea", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 52f, "Hand Warm TeaCup", view, out rpView.PropTeaLabel);
+            rpView.PropSnackButton = CreateChip("PropSnackBtn", rt, theme, "Snack", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 58f, "Offer Matcha Snack", view, out rpView.PropSnackLabel);
+            rpView.PropPlushButton = CreateChip("PropPlushBtn", rt, theme, "Plush", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 58f, "Hand Shiba Plushie", view, out rpView.PropPlushLabel);
+            rpView.PropBookButton = CreateChip("PropBookBtn", rt, theme, "Book", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 54f, "Hand Open Notebook", view, out rpView.PropBookLabel);
+            rpView.PropUmbrellaButton = CreateChip("PropUmbrellaBtn", rt, theme, "Umb", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 56f, "Hand Open Umbrella", view, out rpView.PropUmbrellaLabel);
 
             rpView.PropBarRoot = bar.gameObject;
             rpView.PropBarRect = rt;
@@ -111,58 +88,31 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiView view,
             InteractiveRoomAndPropsView rpView)
         {
-            Image bar = DesktopUiTheme.CreateFrostedPanel(
-                "StudioCompanionRoomAnchorBar",
-                parent,
-                theme,
-                DesktopUiTheme.FrostedGlassBg,
-                DesktopUiTheme.FrostedGlassBorder,
-                cornerRadius: 17f,
-                blurRadius: 6f,
-                raycastTarget: true,
-                blockAvatarDrag: true);
+            Image bar = StudioHudLayoutHelper.CreateFrostedHorizontalBar(
+                "StudioCompanionRoomAnchorBar", parent, theme, Vector2.zero,
+                new Vector2(18f, 82f), new Vector2(324f, 34f),
+                17f, 6f, new RectOffset(6, 6, 5, 5), 4f);
 
             RectTransform rt = bar.rectTransform;
-            rt.anchorMin = new Vector2(0f, 0f);
-            rt.anchorMax = new Vector2(0f, 0f);
-            rt.pivot = new Vector2(0f, 0f);
-            rt.anchoredPosition = new Vector2(18f, 82f);
-            rt.sizeDelta = new Vector2(324f, 34f);
-            rpView.RoomAnchorBarGroup = bar.gameObject.AddComponent<CanvasGroup>();
-
-            ConfigureCompactRow(bar.gameObject);
-
-            rpView.AnchorDeskButton = DesktopUiTheme.CreateButton("AnchorDeskBtn", rt, theme, "Desk", DesktopUiTheme.ButtonSelectedBg, DesktopUiTheme.AccentCyan, 10f, 54f, 24f, true, out rpView.AnchorDeskLabel);
-            DesktopUiTheme.AttachTooltip(rpView.AnchorDeskButton, "Walk to Study Desk", view);
-
-            rpView.AnchorSofaButton = DesktopUiTheme.CreateButton("AnchorSofaBtn", rt, theme, "Sofa", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 10f, 52f, 24f, true, out rpView.AnchorSofaLabel);
-            DesktopUiTheme.AttachTooltip(rpView.AnchorSofaButton, "Walk to Lounge Corner", view);
-
-            rpView.AnchorWindowButton = DesktopUiTheme.CreateButton("AnchorWindowBtn", rt, theme, "Window", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 64f, 24f, true, out rpView.AnchorWindowLabel);
-            DesktopUiTheme.AttachTooltip(rpView.AnchorWindowButton, "Walk to Window Vista", view);
-
-            rpView.AnchorBalconyButton = DesktopUiTheme.CreateButton("AnchorBalconyBtn", rt, theme, "Balcony", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 66f, 24f, true, out rpView.AnchorBalconyLabel);
-            DesktopUiTheme.AttachTooltip(rpView.AnchorBalconyButton, "Walk to Balcony Rail", view);
-
-            rpView.AnchorCloseButton = DesktopUiTheme.CreateButton("AnchorCloseBtn", rt, theme, "Close", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 56f, 24f, true, out rpView.AnchorCloseLabel);
-            DesktopUiTheme.AttachTooltip(rpView.AnchorCloseButton, "Step Up Close Portrait", view);
+            rpView.RoomAnchorBarGroup = bar.GetComponent<CanvasGroup>();
+            rpView.AnchorDeskButton = CreateChip("AnchorDeskBtn", rt, theme, "Desk", DesktopUiTheme.ButtonSelectedBg, DesktopUiTheme.AccentCyan, 54f, "Walk to Study Desk", view, out rpView.AnchorDeskLabel);
+            rpView.AnchorSofaButton = CreateChip("AnchorSofaBtn", rt, theme, "Sofa", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 52f, "Walk to Lounge Corner", view, out rpView.AnchorSofaLabel);
+            rpView.AnchorWindowButton = CreateChip("AnchorWindowBtn", rt, theme, "Window", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 64f, "Walk to Window Vista", view, out rpView.AnchorWindowLabel);
+            rpView.AnchorBalconyButton = CreateChip("AnchorBalconyBtn", rt, theme, "Balcony", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 66f, "Walk to Balcony Rail", view, out rpView.AnchorBalconyLabel);
+            rpView.AnchorCloseButton = CreateChip("AnchorCloseBtn", rt, theme, "Close", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 56f, "Step Up Close Portrait", view, out rpView.AnchorCloseLabel);
 
             rpView.RoomAnchorBarRoot = bar.gameObject;
             rpView.RoomAnchorBarRect = rt;
             rpView.RoomAnchorBarRoot.SetActive(false);
         }
 
-        private static HorizontalLayoutGroup ConfigureCompactRow(GameObject barGo)
+        private static Button CreateChip(
+            string name, Transform parent, DesktopUiThemeResources theme, string label,
+            Color bg, Color fg, float width, string tooltip, DesktopUiView view, out TextMeshProUGUI labelText)
         {
-            var hlg = barGo.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(6, 6, 5, 5);
-            hlg.spacing = 4f;
-            hlg.childAlignment = TextAnchor.MiddleCenter;
-            hlg.childForceExpandWidth = false;
-            hlg.childForceExpandHeight = true;
-            hlg.childControlWidth = true;
-            hlg.childControlHeight = true;
-            return hlg;
+            Button btn = DesktopUiTheme.CreateButton(name, parent, theme, label, bg, fg, 10f, width, 24f, true, out labelText);
+            DesktopUiTheme.AttachTooltip(btn, tooltip, view);
+            return btn;
         }
     }
 }

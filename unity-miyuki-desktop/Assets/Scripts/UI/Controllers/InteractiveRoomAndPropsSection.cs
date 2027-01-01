@@ -1,3 +1,4 @@
+using System;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Miyuki.Core;
 using TMPro;
@@ -11,7 +12,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Owned by <see cref="StudioWorkspaceModeSection"/> to preserve the 15-controller UI contract.
     /// Strictly free of Win32 P/Invoke.
     /// </summary>
-    internal sealed class InteractiveRoomAndPropsSection
+    internal sealed class InteractiveRoomAndPropsSection : IUiSectionController
     {
         private DesktopUiControllerContext _ctx;
         private DesktopWorkspaceMode _activeMode = DesktopWorkspaceMode.Assistant;
@@ -165,6 +166,11 @@ namespace JoyfulPascal.Desktop.UI
             bool drawerOpen = _ctx.ActiveDrawer != ActiveDrawer.None ||
                               (_ctx.View?.CozyActivitiesView?.DrawerRoot != null && _ctx.View.CozyActivitiesView.DrawerRoot.activeSelf);
             return danceRunning || asmrRunning || storyActive || drawerOpen;
+        }
+
+        public void Dispose()
+        {
+            _ctx = null;
         }
 
         private static void StylePill(Button btn, TextMeshProUGUI lbl, bool selected, Color activeAccent)

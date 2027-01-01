@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Resolves <see cref="GentleSenseFatigueService"/> from <c>CompanionContext</c> so
     /// <see cref="DesktopUiControllerContext"/> gains zero lines.
     /// </summary>
-    internal sealed class SettingsGentleSenseSection : IDisposable
+    internal sealed class SettingsGentleSenseSection : IUiSectionController
     {
         private sealed class PendingUiUpdate
         {

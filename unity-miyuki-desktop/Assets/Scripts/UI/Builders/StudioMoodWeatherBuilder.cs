@@ -14,66 +14,25 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (parent == null || theme == null || mwView == null) return;
 
-            Image card = DesktopUiTheme.CreatePanel(
-                "MoodWeatherEngineCard",
-                parent,
-                theme.RoundedPanelSprite,
-                DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite,
-                DesktopUiTheme.BorderCyan,
-                raycastTarget: false);
+            Image card = UiBuilderPrimitives.CreateFeatureCard(
+                "MoodWeatherEngineCard", parent, theme, DesktopUiTheme.BorderCyan);
             mwView.CardRoot = card.gameObject;
+            Transform root = card.transform;
 
-            var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(8, 8, 6, 6);
-            vlg.spacing = 4f;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
+            UiBuilderPrimitives.CreateSectionHeader(
+                "MoodWeatherHdr", root, theme, "Mood Weather Engine (Opt-In • 5m Hysteresis)",
+                DesktopUiTheme.AccentCyan, 10.5f, preferredHeight: 16f);
 
-            TextMeshProUGUI hdr = DesktopUiTheme.CreateText(
-                "MoodWeatherHdr",
-                card.transform,
-                theme,
-                "Mood Weather Engine (Opt-In • 5m Hysteresis)",
-                10.5f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
-            hdr.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
-
-            RectTransform toggleRow = DesktopUiTheme.CreateRow("MoodWeatherToggleRow", card.transform, 4f, 24f);
-            mwView.AutoToggleButton = DesktopUiTheme.CreateButton(
-                "MoodWeatherAutoBtn",
-                toggleRow,
-                theme,
-                "Auto Mood: Off",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextPrimary,
-                9.5f,
-                null,
-                24f,
-                true,
-                out mwView.AutoToggleLabel);
-            mwView.AutoToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-
-            mwView.LockStageButton = DesktopUiTheme.CreateButton(
-                "MoodWeatherLockBtn",
-                toggleRow,
-                theme,
-                "Stage: Unlocked",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentEmerald,
-                9.5f,
-                null,
-                24f,
-                true,
-                out mwView.LockStageLabel);
-            mwView.LockStageButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            RectTransform toggleRow = DesktopUiTheme.CreateRow("MoodWeatherToggleRow", root, 4f, 24f);
+            mwView.AutoToggleButton = UiBuilderPrimitives.CreateFlexButton(
+                "MoodWeatherAutoBtn", toggleRow, theme, "Auto Mood: Off",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, 24f, out mwView.AutoToggleLabel);
+            mwView.LockStageButton = UiBuilderPrimitives.CreateFlexButton(
+                "MoodWeatherLockBtn", toggleRow, theme, "Stage: Unlocked",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 9.5f, 24f, out mwView.LockStageLabel);
 
             mwView.AtmosphereButtons.Clear();
-            UiBuilderPrimitives.AddButtonGrid(card.transform, theme, new[]
+            UiBuilderPrimitives.AddButtonGrid(root, theme, new[]
             {
                 ("Serene", "SereneClear"),
                 ("Indigo Rain", "IndigoRainFocus"),
@@ -84,27 +43,13 @@ namespace JoyfulPascal.Desktop.UI
             }, 3, DesktopUiTheme.TextPrimary, mwView.AtmosphereButtons);
 
             mwView.IntensitySlider = DesktopUiTheme.CreateLabeledSlider(
-                "MoodWeatherIntensitySlider",
-                card.transform,
-                theme,
-                "Atmosphere Intensity",
-                0f,
-                1f,
-                0.75f,
-                out mwView.IntensityValueText,
-                DesktopUiTheme.AccentCyan);
+                "MoodWeatherIntensitySlider", root, theme, "Atmosphere Intensity",
+                0f, 1f, 0.75f, out mwView.IntensityValueText, DesktopUiTheme.AccentCyan);
 
-            mwView.ReasonText = DesktopUiTheme.CreateText(
-                "MoodWeatherReasonText",
-                card.transform,
-                theme,
-                "Stage Reason: Manual stage control (Auto Mood Weather off)",
-                9.5f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Normal);
-            mwView.ReasonText.textWrappingMode = TextWrappingModes.Normal;
-            mwView.ReasonText.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
+            mwView.ReasonText = UiBuilderPrimitives.CreateWrappedText(
+                "MoodWeatherReasonText", root, theme,
+                "Stage Reason: Manual stage control (Auto Mood Weather off)", 9.5f, DesktopUiTheme.TextMuted);
+            UiBuilderPrimitives.GetOrAddLayoutElement(mwView.ReasonText.gameObject).preferredHeight = 24f;
         }
     }
 }

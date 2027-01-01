@@ -7,7 +7,6 @@ step-by-step VRoid Studio checklist, and optionally launches VRoid Studio.
 
 import argparse
 import json
-import math
 import os
 import subprocess
 import sys

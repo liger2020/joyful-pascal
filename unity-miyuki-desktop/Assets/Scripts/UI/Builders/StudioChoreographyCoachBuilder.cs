@@ -45,7 +45,7 @@ namespace JoyfulPascal.Desktop.UI
 
     /// <summary>
     /// Builds the C7 Choreography Coach &amp; Rhythm Showdown mode switcher, scrollable panel inside
-    /// Creative Studio Tab 1, and floating Showdown HUD pill. Zero Win32 P/Invoke.
+    /// Creative Studio Tab 1, and floating Showdown HUD pill. Zero native interop.
     /// </summary>
     internal static class StudioChoreographyCoachBuilder
     {
@@ -56,19 +56,16 @@ namespace JoyfulPascal.Desktop.UI
         {
             var cv = new ChoreographyCoachUiView();
 
-            RectTransform switchRow = DesktopUiTheme.CreateRow("TabWebcamModeSwitcher", tabWebcamRoot, 4f, 24f);
-            cv.ModeWebcamPracticeButton = DesktopUiTheme.CreateButton(
-                "ModeWebcamPracticeBtn", switchRow, theme, "Webcam & Practice",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.5f, null, 24f, pill: true, out _);
-            cv.ModeWebcamPracticeButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1.0f;
-
-            cv.ModeShowdownCoachButton = DesktopUiTheme.CreateButton(
-                "ModeShowdownCoachBtn", switchRow, theme, "Showdown Coach",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.5f, null, 24f, pill: true, out _);
-            cv.ModeShowdownCoachButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1.05f;
+            UiBuilderPrimitives.CreateTwoModeSwitcher(
+                "TabWebcamModeSwitcher", tabWebcamRoot, theme,
+                "ModeWebcamPracticeBtn", "Webcam & Practice",
+                "ModeShowdownCoachBtn", "Showdown Coach",
+                DesktopUiTheme.AccentAmber, 24f, 24f, 9.5f,
+                out cv.ModeWebcamPracticeButton, out cv.ModeShowdownCoachButton,
+                leftFlex: 1.0f, rightFlex: 1.05f);
 
             webcamPracticeSubBodyRoot = DesktopUiTheme.CreateColumn("WebcamPracticeSubBody", tabWebcamRoot, 5f);
-            webcamPracticeSubBodyRoot.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(webcamPracticeSubBodyRoot.gameObject).flexibleHeight = 1f;
             cv.WebcamPracticeSubBodyRoot = webcamPracticeSubBodyRoot.gameObject;
             return cv;
         }
@@ -82,11 +79,10 @@ namespace JoyfulPascal.Desktop.UI
 
             ScrollRect outerScroll = DesktopUiTheme.CreateScrollView(
                 "ChoreographyCoachScroll", tabWebcamRoot, theme, new Color(0f, 0f, 0f, 0f), out RectTransform content);
-            outerScroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(outerScroll.gameObject).flexibleHeight = 1f;
             Image scrollBg = outerScroll.GetComponent<Image>();
             if (scrollBg != null) scrollBg.color = new Color(0f, 0f, 0f, 0f);
 
-            // Privacy & RAM-Only notice
             Image privacyCard = DesktopUiTheme.CreatePanel(
                 "CoachPrivacyCard", content, theme.RoundedPanelSprite,
                 new Color(0.08f, 0.16f, 0.22f, 0.92f), theme.RoundedBorderSprite, DesktopUiTheme.AccentEmerald, raycastTarget: false);
@@ -97,20 +93,15 @@ namespace JoyfulPascal.Desktop.UI
                 9.0f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.Center, FontStyles.Bold);
             DesktopUiTheme.StretchFill(privacyTxt.rectTransform, 6f, 2f);
 
-            // Start / Stop + Mirror Toggle Row
             RectTransform actionRow = DesktopUiTheme.CreateRow("CoachActionRow", content, 6f, 27f);
-            cv.StartStopShowdownButton = DesktopUiTheme.CreateButton(
+            cv.StartStopShowdownButton = UiBuilderPrimitives.CreateFlexButton(
                 "CoachStartStopBtn", actionRow, theme, "Start Showdown Coach",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10f, null, 26f, pill: true, out cv.StartStopShowdownLabel);
-            cv.StartStopShowdownButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10f, 26f, out cv.StartStopShowdownLabel);
             cv.MirrorToggleButton = DesktopUiTheme.CreateButton(
                 "CoachMirrorBtn", actionRow, theme, "Mirror: On",
                 DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.5f, 84f, 26f, pill: true, out cv.MirrorToggleLabel);
 
-            // Routine Selector Row
-            DesktopUiTheme.CreateText("CoachRoutineHdr", content, theme, "Showdown Routine", 9.8f,
-                DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("CoachRoutineHdr", content, theme, "Showdown Routine", DesktopUiTheme.AccentCyan, 9.8f);
             UiBuilderPrimitives.AddButtonRows(content, theme, new[]
             {
                 ("Cozy Pop", MiyukiDanceController.CozyPopGrooveId),
@@ -118,57 +109,30 @@ namespace JoyfulPascal.Desktop.UI
                 ("Mellow Sway", MiyukiDanceController.MellowSwayId)
             }, 3, DesktopUiTheme.TextPrimary, cv.RoutineButtons);
 
-            // Latency Offset Calibration (-250..+250 ms)
             UiBuilderPrimitives.CreateStepperRow(
                 content, theme, "Webcam Latency Offset",
                 out cv.LatencyMinusButton, out cv.LatencyValueText, out cv.LatencyPlusButton);
             cv.LatencyValueText.text = "0 ms";
 
-            // Live Score / Judgment / Limb Hint Card
-            Image liveCard = DesktopUiTheme.CreatePanel(
-                "CoachLiveCard", content, theme.RoundedPanelSprite,
-                new Color(0.09f, 0.13f, 0.24f, 0.94f), theme.RoundedBorderSprite, DesktopUiTheme.AccentAmber, raycastTarget: false);
-            var liveVlg = liveCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            liveVlg.padding = new RectOffset(8, 8, 6, 6);
-            liveVlg.spacing = 4f;
-            liveVlg.childControlWidth = true;
-            liveVlg.childControlHeight = true;
-            liveVlg.childForceExpandWidth = true;
-            liveVlg.childForceExpandHeight = false;
-
+            Image liveCard = UiBuilderPrimitives.CreateFeatureCard(
+                "CoachLiveCard", content, theme, DesktopUiTheme.AccentAmber,
+                bgColor: new Color(0.09f, 0.13f, 0.24f, 0.94f));
             cv.LiveJudgmentText = DesktopUiTheme.CreateText(
-                "CoachLiveJudgment", liveCard.transform, theme,
-                "READY • 0% Accuracy • Combo x0",
+                "CoachLiveJudgment", liveCard.transform, theme, "READY • 0% Accuracy • Combo x0",
                 11.0f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, tabularNumerals: true);
             cv.LiveScoreSummaryText = DesktopUiTheme.CreateText(
-                "CoachLiveScore", liveCard.transform, theme,
-                "Score: 0 • Perfect 0 • Great 0 • Good 0 • Miss 0",
+                "CoachLiveScore", liveCard.transform, theme, "Score: 0 • Perfect 0 • Great 0 • Good 0 • Miss 0",
                 9.2f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, tabularNumerals: true);
-            cv.LiveHintText = DesktopUiTheme.CreateText(
+            cv.LiveHintText = UiBuilderPrimitives.CreateWrappedText(
                 "CoachLiveHint", liveCard.transform, theme,
-                "Press Start Showdown and mirror Miyuki's upper-body rhythm!",
-                9.4f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
+                "Press Start Showdown and mirror Miyuki's upper-body rhythm!", 9.4f, DesktopUiTheme.AccentCyan);
 
-            // Personal Bests Card
-            Image bestCard = DesktopUiTheme.CreatePanel(
-                "CoachBestCard", content, theme.RoundedPanelSprite,
-                DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
-            var bestVlg = bestCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            bestVlg.padding = new RectOffset(8, 8, 6, 6);
-            bestVlg.spacing = 3f;
-            bestVlg.childControlWidth = true;
-            bestVlg.childControlHeight = true;
-            bestVlg.childForceExpandWidth = true;
-            bestVlg.childForceExpandHeight = false;
-
-            DesktopUiTheme.CreateText(
-                "CoachBestHdr", bestCard.transform, theme,
-                "Synced Showdown Personal Bests", 9.6f, DesktopUiTheme.AccentRose,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            cv.PersonalBestsText = DesktopUiTheme.CreateText(
-                "CoachBestBody", bestCard.transform, theme,
-                "No Showdown sessions completed yet.", 8.9f, DesktopUiTheme.TextPrimary,
-                TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true, tabularNumerals: true);
+            Image bestCard = UiBuilderPrimitives.CreateFeatureCard(
+                "CoachBestCard", content, theme, DesktopUiTheme.BorderSubtle, spacing: 3f);
+            UiBuilderPrimitives.CreateSectionHeader("CoachBestHdr", bestCard.transform, theme, "Synced Showdown Personal Bests", DesktopUiTheme.AccentRose, 9.6f);
+            cv.PersonalBestsText = UiBuilderPrimitives.CreateWrappedText(
+                "CoachBestBody", bestCard.transform, theme, "No Showdown sessions completed yet.",
+                8.9f, DesktopUiTheme.TextPrimary, alignment: TextAlignmentOptions.TopLeft, tabularNumerals: true);
 
             outerScroll.gameObject.SetActive(false);
             cv.ShowdownCoachSubBodyRoot = outerScroll.gameObject;
@@ -183,33 +147,23 @@ namespace JoyfulPascal.Desktop.UI
 
             // Anchor cleanly at top-left below Pomodoro + quick pills so Miyuki's face, idol winks,
             // top-center Bond/Webcam badges, and the right-side Creative Studio modal stay 100% unobstructed.
-            Image hud = DesktopUiTheme.CreateFrostedPanel(
-                "ChoreographyShowdownHud", hudParent, theme,
-                new Color(0.07f, 0.11f, 0.22f, 0.92f), DesktopUiTheme.AccentAmber,
-                cornerRadius: 16f, blurRadius: 5f, raycastTarget: true, blockAvatarDrag: false);
+            Image hud = StudioHudLayoutHelper.CreateAnchoredFrostedPanel(
+                "ChoreographyShowdownHud", hudParent, theme, new Vector2(0f, 1f),
+                new Vector2(18f, -162f), new Vector2(322f, 66f),
+                cornerRadius: 16f, blurRadius: 5f,
+                frostTint: new Color(0.07f, 0.11f, 0.22f, 0.92f),
+                borderColor: DesktopUiTheme.AccentAmber,
+                raycastTarget: true, blockAvatarDrag: false);
+
             RectTransform rt = hud.rectTransform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(0f, 1f);
-            rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(18f, -162f);
-            rt.sizeDelta = new Vector2(322f, 66f);
+            UiBuilderPrimitives.ConfigureVerticalLayout(hud.gameObject, 2f, new RectOffset(10, 10, 5, 5));
 
-            var vlg = hud.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(10, 10, 5, 5);
-            vlg.spacing = 2f;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-
-            RectTransform topRow = DesktopUiTheme.CreateRow("HudTopRow", rt, 6f, 20f);
-            cv.ShowdownHudTitleText = DesktopUiTheme.CreateText(
-                "HudTitle", topRow, theme, "SHOWDOWN COACH • Crystal Idol Step",
-                9.2f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, wrap: false);
-            cv.ShowdownHudTitleText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            cv.ShowdownHudStopButton = DesktopUiTheme.CreateButton(
-                "HudStopBtn", topRow, theme, "Stop",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 8.8f, 44f, 18f, pill: true, out _);
+            cv.ShowdownHudTitleText = UiBuilderPrimitives.CreateHeaderActionRow(
+                "HudTopRow", rt, theme,
+                "HudTitle", "SHOWDOWN COACH • Crystal Idol Step", DesktopUiTheme.AccentCyan,
+                "HudStopBtn", "Stop", DesktopUiTheme.AccentDanger, 44f,
+                out cv.ShowdownHudStopButton, out _,
+                rowSpacing: 6f, rowHeight: 20f, titleFontSize: 9.2f, buttonFontSize: 8.8f, buttonHeight: 18f);
 
             cv.ShowdownHudJudgmentText = DesktopUiTheme.CreateText(
                 "HudJudgment", rt, theme, "PERFECT! 96% • Score 1,240 • Combo x8",

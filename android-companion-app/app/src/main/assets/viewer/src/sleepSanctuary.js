@@ -6,6 +6,7 @@
  */
 
 import { viewerState } from './state.js';
+import { clamp } from './mathAndDisposeUtils.js';
 
 const _sleepState = {
   active: false,
@@ -17,11 +18,6 @@ const _sleepState = {
   warmthActive: false,
   stage: 'Inactive',
 };
-
-function clamp(v, lo, hi) {
-  if (!Number.isFinite(v)) return lo;
-  return Math.max(lo, Math.min(hi, v));
-}
 
 export function setSleepSanctuaryState(payloadOrJson) {
   let payload = payloadOrJson;

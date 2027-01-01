@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.AI;
 using TMPro;
@@ -57,363 +56,125 @@ namespace JoyfulPascal.Desktop.UI
 
     /// <summary>
     /// Builds compact glassmorphic U14 UI widgets inside the Settings AI tab and Local MCP Bridge modal.
-    /// Zero Win32 P/Invoke; strictly SDF TextMeshProUGUI &amp; uGUI.
+    /// Zero native interop; strictly SDF TextMeshProUGUI &amp; uGUI.
     /// </summary>
     internal static class StudioU14InfraBuilder
     {
-        private static U14InfraUiView EnsureView(DesktopUiView view)
+        private static readonly (string label, VramProfileKind kind)[] VramProfiles =
         {
-            if (view.U14InfraView == null)
-            {
-                view.U14InfraView = new U14InfraUiView();
-            }
-            return view.U14InfraView;
-        }
+            ("Auto", VramProfileKind.Auto),
+            ("12 GB", VramProfileKind.Desktop12Gb),
+            ("8 GB", VramProfileKind.Laptop8Gb),
+            ("6 GB", VramProfileKind.Longevity6Gb)
+        };
+
+        private static readonly (string label, LongevityPowerTier tier)[] LongevityTiers =
+        {
+            ("Perf", LongevityPowerTier.Performance),
+            ("Balanced", LongevityPowerTier.Balanced),
+            ("Eco", LongevityPowerTier.EcoBattery),
+            ("6GB", LongevityPowerTier.Survival6Gb)
+        };
+
+        private static readonly (string label, KvCacheQuantMode mode)[] KvQuantModes =
+        {
+            ("KV Auto", KvCacheQuantMode.Auto),
+            ("Q8_0", KvCacheQuantMode.Q8_0),
+            ("Q4_0", KvCacheQuantMode.Q4_0),
+            ("1.58b", KvCacheQuantMode.Ternary158)
+        };
+
+        private static U14InfraUiView EnsureView(DesktopUiView view) => view.U14InfraView ??= new U14InfraUiView();
 
         internal static void BuildVramBudgetSection(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
         {
             U14InfraUiView u14 = EnsureView(view);
 
-            Image card = DesktopUiTheme.CreatePanel(
-                "U14VramBudgetCard",
-                parent,
-                theme.RoundedPanelSprite,
-                DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite,
-                DesktopUiTheme.BorderCyan,
-                raycastTarget: false);
-            var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(8, 8, 6, 6);
-            vlg.spacing = 4f;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
+            Image card = UiBuilderPrimitives.CreateFeatureCard("U14VramBudgetCard", parent, theme, DesktopUiTheme.BorderCyan);
             u14.VramCardRoot = card.gameObject;
+            Transform root = card.transform;
 
-            RectTransform hdr = DesktopUiTheme.CreateRow("VramHeaderRow", card.transform, 4f, 20f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText(
-                "VramHeader",
-                hdr,
-                theme,
-                "3-Slot GPU VRAM Budget & KV Cache",
-                10.5f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            u14.VramUnloadBrainButton = DesktopUiTheme.CreateButton(
-                "VramUnloadBrainBtn",
-                hdr,
-                theme,
-                "Park Brain",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentAmber,
-                9.2f,
-                74f,
-                20f,
-                true,
-                out _);
+            UiBuilderPrimitives.CreateHeaderActionRow(
+                "VramHeaderRow", root, theme,
+                "VramHeader", "3-Slot GPU VRAM Budget & KV Cache", DesktopUiTheme.AccentCyan,
+                "VramUnloadBrainBtn", "Park Brain", DesktopUiTheme.AccentAmber, 74f,
+                out u14.VramUnloadBrainButton, out _,
+                rowSpacing: 4f, rowHeight: 20f, titleFontSize: 10.5f, buttonFontSize: 9.2f);
 
-            u14.VramProfileSummaryText = DesktopUiTheme.CreateText(
-                "VramProfileSummary",
-                card.transform,
-                theme,
-                "Profile: 12 GB Desktop (2.4 / 12.0 GB allocated)",
-                9.8f,
-                DesktopUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold,
-                wrap: true);
+            u14.VramProfileSummaryText = UiBuilderPrimitives.CreateWrappedText(
+                "VramProfileSummary", root, theme, "Profile: 12 GB Desktop (2.4 / 12.0 GB allocated)",
+                9.8f, DesktopUiTheme.TextPrimary, FontStyles.Bold);
 
-            RectTransform profRow = DesktopUiTheme.CreateRow("VramProfileRow", card.transform, 3f, 22f);
+            RectTransform profRow = DesktopUiTheme.CreateRow("VramProfileRow", root, 3f, 22f);
             u14.VramProfileButtons.Clear();
-            var profiles = new[]
-            {
-                ("Auto", VramProfileKind.Auto),
-                ("12 GB", VramProfileKind.Desktop12Gb),
-                ("8 GB", VramProfileKind.Laptop8Gb),
-                ("6 GB", VramProfileKind.Longevity6Gb)
-            };
-            for (int i = 0; i < profiles.Length; i++)
-            {
-                (string lbl, VramProfileKind kind) = profiles[i];
-                Button btn = DesktopUiTheme.CreateButton(
-                    $"VramProf_{kind}",
-                    profRow,
-                    theme,
-                    lbl,
-                    DesktopUiTheme.ButtonBg,
-                    DesktopUiTheme.TextPrimary,
-                    9.2f,
-                    null,
-                    22f,
-                    true,
-                    out _);
-                btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                u14.VramProfileButtons[kind] = btn;
-            }
+            UiBuilderPrimitives.PopulateChipRow(
+                profRow, theme, VramProfiles, "VramProf_", DesktopUiTheme.TextPrimary, 9.2f, 22f, u14.VramProfileButtons);
 
-            u14.VramSlot1Text = DesktopUiTheme.CreateText(
-                "VramSlot1",
-                card.transform,
-                theme,
-                "Slot 1 [Render/Voice]: 2.4 GB Permanent Reserve",
-                9.3f,
-                DesktopUiTheme.AccentEmerald,
-                TextAlignmentOptions.MidlineLeft,
-                wrap: true);
-
-            u14.VramSlot2Text = DesktopUiTheme.CreateText(
-                "VramSlot2",
-                card.transform,
-                theme,
-                "Slot 2 [Unified Brain]: Idle (budget 4.5 GB)",
-                9.3f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.MidlineLeft,
-                wrap: true);
-
-            u14.VramSlot3Text = DesktopUiTheme.CreateText(
-                "VramSlot3",
-                card.transform,
-                theme,
-                "Slot 3 [Transient Burst]: Idle (budget 2.8 GB)",
-                9.3f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                wrap: true);
-
-            u14.VramCacheStatsText = DesktopUiTheme.CreateText(
-                "VramCacheStats",
-                card.transform,
-                theme,
-                "Pinned-RAM KV Cache: 0 hits / 0 misses • 0 reloads",
-                9.0f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                wrap: true);
-
-            u14.VramPrefixCacheToggle = DesktopUiTheme.CreateToggle(
-                "VramPrefixCacheToggle",
-                card.transform,
-                theme,
-                "Pinned-RAM Persona Prefix KV-Cache",
-                10.2f,
-                true);
+            u14.VramSlot1Text = UiBuilderPrimitives.CreateWrappedText("VramSlot1", root, theme, "Slot 1 [Render/Voice]: 2.4 GB Permanent Reserve", 9.3f, DesktopUiTheme.AccentEmerald);
+            u14.VramSlot2Text = UiBuilderPrimitives.CreateWrappedText("VramSlot2", root, theme, "Slot 2 [Unified Brain]: Idle (budget 4.5 GB)", 9.3f, DesktopUiTheme.AccentCyan);
+            u14.VramSlot3Text = UiBuilderPrimitives.CreateWrappedText("VramSlot3", root, theme, "Slot 3 [Transient Burst]: Idle (budget 2.8 GB)", 9.3f, DesktopUiTheme.TextMuted);
+            u14.VramCacheStatsText = UiBuilderPrimitives.CreateWrappedText("VramCacheStats", root, theme, "Pinned-RAM KV Cache: 0 hits / 0 misses • 0 reloads", 9.0f, DesktopUiTheme.TextMuted);
+            u14.VramPrefixCacheToggle = DesktopUiTheme.CreateToggle("VramPrefixCacheToggle", root, theme, "Pinned-RAM Persona Prefix KV-Cache", 10.2f, true);
         }
 
         internal static void BuildLongevityEngineSection(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
         {
             U14InfraUiView u14 = EnsureView(view);
 
-            Image card = DesktopUiTheme.CreatePanel(
-                "F8LongevityEngineCard",
-                parent,
-                theme.RoundedPanelSprite,
-                DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite,
-                DesktopUiTheme.AccentEmerald,
-                raycastTarget: false);
-            var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(8, 8, 6, 6);
-            vlg.spacing = 4f;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
+            Image card = UiBuilderPrimitives.CreateFeatureCard("F8LongevityEngineCard", parent, theme, DesktopUiTheme.AccentEmerald);
             u14.LongevityCardRoot = card.gameObject;
+            Transform root = card.transform;
 
-            RectTransform hdr = DesktopUiTheme.CreateRow("LongevityHeaderRow", card.transform, 4f, 20f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText(
-                "LongevityHeader",
-                hdr,
-                theme,
-                "F8 Longevity Engine & Cold Hibernation",
-                10.5f,
-                DesktopUiTheme.AccentEmerald,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            u14.LongevityHibernateButton = DesktopUiTheme.CreateButton(
-                "LongevityHibernateBtn",
-                hdr,
-                theme,
-                "Hibernate",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentAmber,
-                9.2f,
-                74f,
-                20f,
-                true,
-                out u14.LongevityHibernateLabel);
+            UiBuilderPrimitives.CreateHeaderActionRow(
+                "LongevityHeaderRow", root, theme,
+                "LongevityHeader", "F8 Longevity Engine & Cold Hibernation", DesktopUiTheme.AccentEmerald,
+                "LongevityHibernateBtn", "Hibernate", DesktopUiTheme.AccentAmber, 74f,
+                out u14.LongevityHibernateButton, out u14.LongevityHibernateLabel,
+                rowSpacing: 4f, rowHeight: 20f, titleFontSize: 10.5f, buttonFontSize: 9.2f);
 
-            u14.LongevityStatusText = DesktopUiTheme.CreateText(
-                "LongevityStatus",
-                card.transform,
-                theme,
-                "Tier: Performance • Scale: 100% • 60 FPS • AI VRAM Active",
-                9.4f,
-                DesktopUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold,
-                wrap: true);
+            u14.LongevityStatusText = UiBuilderPrimitives.CreateWrappedText(
+                "LongevityStatus", root, theme, "Tier: Performance • Scale: 100% • 60 FPS • AI VRAM Active",
+                9.4f, DesktopUiTheme.TextPrimary, FontStyles.Bold);
+            u14.LongevityHardwareText = UiBuilderPrimitives.CreateWrappedText(
+                "LongevityHardware", root, theme, "Power: AC • Write Coalescing: Off (0 avoided)", 9.0f, DesktopUiTheme.TextMuted);
+            u14.LongevityEnabledToggle = DesktopUiTheme.CreateToggle("LongevityEnabledToggle", root, theme, "Enable F8 Longevity & Eco Scaling", 10.2f, false);
 
-            u14.LongevityHardwareText = DesktopUiTheme.CreateText(
-                "LongevityHardware",
-                card.transform,
-                theme,
-                "Power: AC • Write Coalescing: Off (0 avoided)",
-                9.0f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                wrap: true);
-
-            u14.LongevityEnabledToggle = DesktopUiTheme.CreateToggle(
-                "LongevityEnabledToggle",
-                card.transform,
-                theme,
-                "Enable F8 Longevity & Eco Scaling",
-                10.2f,
-                false);
-
-            RectTransform tierRow = DesktopUiTheme.CreateRow("LongevityTierRow", card.transform, 3f, 22f);
+            RectTransform tierRow = DesktopUiTheme.CreateRow("LongevityTierRow", root, 3f, 22f);
             u14.LongevityTierButtons.Clear();
-            var tiers = new[]
-            {
-                ("Perf", LongevityPowerTier.Performance),
-                ("Balanced", LongevityPowerTier.Balanced),
-                ("Eco", LongevityPowerTier.EcoBattery),
-                ("6GB", LongevityPowerTier.Survival6Gb)
-            };
-            for (int i = 0; i < tiers.Length; i++)
-            {
-                (string lbl, LongevityPowerTier tier) = tiers[i];
-                Button btn = DesktopUiTheme.CreateButton(
-                    $"LongevityTier_{tier}",
-                    tierRow,
-                    theme,
-                    lbl,
-                    DesktopUiTheme.ButtonBg,
-                    DesktopUiTheme.TextPrimary,
-                    9.0f,
-                    null,
-                    22f,
-                    true,
-                    out _);
-                btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                u14.LongevityTierButtons[tier] = btn;
-            }
+            UiBuilderPrimitives.PopulateChipRow(
+                tierRow, theme, LongevityTiers, "LongevityTier_", DesktopUiTheme.TextPrimary, 9.0f, 22f, u14.LongevityTierButtons);
 
-            RectTransform kvRow = DesktopUiTheme.CreateRow("LongevityKvRow", card.transform, 3f, 22f);
+            RectTransform kvRow = DesktopUiTheme.CreateRow("LongevityKvRow", root, 3f, 22f);
             u14.LongevityKvButtons.Clear();
-            var kvs = new[]
-            {
-                ("KV Auto", KvCacheQuantMode.Auto),
-                ("Q8_0", KvCacheQuantMode.Q8_0),
-                ("Q4_0", KvCacheQuantMode.Q4_0),
-                ("1.58b", KvCacheQuantMode.Ternary158)
-            };
-            for (int i = 0; i < kvs.Length; i++)
-            {
-                (string lbl, KvCacheQuantMode mode) = kvs[i];
-                Button btn = DesktopUiTheme.CreateButton(
-                    $"LongevityKv_{mode}",
-                    kvRow,
-                    theme,
-                    lbl,
-                    DesktopUiTheme.ButtonBg,
-                    DesktopUiTheme.AccentCyan,
-                    8.8f,
-                    null,
-                    22f,
-                    true,
-                    out _);
-                btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                u14.LongevityKvButtons[mode] = btn;
-            }
+            UiBuilderPrimitives.PopulateChipRow(
+                kvRow, theme, KvQuantModes, "LongevityKv_", DesktopUiTheme.AccentCyan, 8.8f, 22f, u14.LongevityKvButtons);
 
-            u14.LongevityFullscreenHibernateToggle = DesktopUiTheme.CreateToggle(
-                "LongevityFullscreenHibernateToggle",
-                card.transform,
-                theme,
-                "Zero-VRAM Cold Hibernate on Fullscreen Game",
-                9.8f,
-                true);
+            u14.LongevityFullscreenHibernateToggle = DesktopUiTheme.CreateToggle("LongevityFullscreenHibernateToggle", root, theme, "Zero-VRAM Cold Hibernate on Fullscreen Game", 9.8f, true);
+            u14.LongevityDynamicScaleToggle = DesktopUiTheme.CreateToggle("LongevityDynamicScaleToggle", root, theme, "Dynamic URP Render Scale & Splat Density", 9.8f, true);
 
-            u14.LongevityDynamicScaleToggle = DesktopUiTheme.CreateToggle(
-                "LongevityDynamicScaleToggle",
-                card.transform,
-                theme,
-                "Dynamic URP Render Scale & Splat Density",
-                9.8f,
-                true);
-
-            RectTransform footerRow = DesktopUiTheme.CreateRow("LongevityFooterRow", card.transform, 4f, 22f);
-            u14.LongevitySpringBoneThrottleToggle = DesktopUiTheme.CreateToggle(
-                "LongevitySpringThrottleToggle",
-                footerRow,
-                theme,
-                "30Hz Eco SpringBone",
-                9.4f,
-                true);
-            u14.LongevitySpringBoneThrottleToggle.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            u14.LongevityFlushWritesButton = DesktopUiTheme.CreateButton(
-                "LongevityFlushWritesBtn",
-                footerRow,
-                theme,
-                "Flush Disk",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentEmerald,
-                8.8f,
-                68f,
-                20f,
-                true,
-                out _);
+            RectTransform footerRow = DesktopUiTheme.CreateRow("LongevityFooterRow", root, 4f, 22f);
+            u14.LongevitySpringBoneThrottleToggle = DesktopUiTheme.CreateToggle("LongevitySpringThrottleToggle", footerRow, theme, "30Hz Eco SpringBone", 9.4f, true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(u14.LongevitySpringBoneThrottleToggle.gameObject).flexibleWidth = 1f;
+            u14.LongevityFlushWritesButton = DesktopUiTheme.CreateButton("LongevityFlushWritesBtn", footerRow, theme, "Flush Disk", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 8.8f, 68f, 20f, true, out _);
         }
 
         internal static void BuildMcpConsentTaintAndDryRun(Transform consentCardTransform, DesktopUiThemeResources theme, DesktopUiView view)
         {
             U14InfraUiView u14 = EnsureView(view);
 
-            Image taintBanner = DesktopUiTheme.CreatePanel(
-                "McpTaintWarningBanner",
-                consentCardTransform,
-                theme.RoundedPanelSprite,
-                new Color(0.42f, 0.16f, 0.08f, 0.92f),
-                theme.RoundedBorderSprite,
-                DesktopUiTheme.AccentAmber,
-                raycastTarget: false);
-            var tVlg = taintBanner.gameObject.AddComponent<VerticalLayoutGroup>();
-            tVlg.padding = new RectOffset(6, 6, 4, 4);
-            tVlg.childForceExpandWidth = true;
-            tVlg.childForceExpandHeight = false;
-            tVlg.childControlWidth = true;
-            tVlg.childControlHeight = true;
-
-            u14.McpConsentTaintBannerText = DesktopUiTheme.CreateText(
-                "TaintBannerText",
-                taintBanner.transform,
-                theme,
+            Image taintBanner = UiBuilderPrimitives.CreateFeatureCard(
+                "McpTaintWarningBanner", consentCardTransform, theme, DesktopUiTheme.AccentAmber,
+                spacing: 0f, padH: 6, padV: 4, bgColor: new Color(0.42f, 0.16f, 0.08f, 0.92f));
+            u14.McpConsentTaintBannerText = UiBuilderPrimitives.CreateWrappedText(
+                "TaintBannerText", taintBanner.transform, theme,
                 "TAINT FIREWALL: Untrusted context active — manual verification required.",
-                9.3f,
-                DesktopUiTheme.AccentAmber,
-                TextAlignmentOptions.TopLeft,
-                FontStyles.Bold,
-                wrap: true);
+                9.3f, DesktopUiTheme.AccentAmber, FontStyles.Bold, TextAlignmentOptions.TopLeft);
             taintBanner.gameObject.SetActive(false);
             u14.McpConsentTaintBannerRoot = taintBanner.gameObject;
 
-            u14.McpConsentDryRunDiffText = DesktopUiTheme.CreateText(
-                "ConsentDryRunDiff",
-                consentCardTransform,
-                theme,
-                string.Empty,
-                9.2f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.TopLeft,
-                FontStyles.Normal,
-                wrap: true);
+            u14.McpConsentDryRunDiffText = UiBuilderPrimitives.CreateWrappedText(
+                "ConsentDryRunDiff", consentCardTransform, theme, string.Empty,
+                9.2f, DesktopUiTheme.AccentCyan, alignment: TextAlignmentOptions.TopLeft);
             u14.McpConsentDryRunDiffText.gameObject.SetActive(false);
         }
 
@@ -421,29 +182,12 @@ namespace JoyfulPascal.Desktop.UI
         {
             U14InfraUiView u14 = EnsureView(view);
 
-            RectTransform undoHdr = DesktopUiTheme.CreateRow("McpUndoHdrRow", contentParent, 4f, 22f);
-            TextMeshProUGUI undoTitle = DesktopUiTheme.CreateText(
-                "UndoHdr",
-                undoHdr,
-                theme,
-                "Reversible Action Undo Journal",
-                10.5f,
-                DesktopUiTheme.AccentRose,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
-            undoTitle.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            u14.McpUndoLastButton = DesktopUiTheme.CreateButton(
-                "McpUndoLastBtn",
-                undoHdr,
-                theme,
-                "Undo Last",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentAmber,
-                9.0f,
-                70f,
-                20f,
-                true,
-                out _);
+            UiBuilderPrimitives.CreateHeaderActionRow(
+                "McpUndoHdrRow", contentParent, theme,
+                "UndoHdr", "Reversible Action Undo Journal", DesktopUiTheme.AccentRose,
+                "McpUndoLastBtn", "Undo Last", DesktopUiTheme.AccentAmber, 70f,
+                out u14.McpUndoLastButton, out _,
+                rowSpacing: 4f, rowHeight: 22f, titleFontSize: 10.5f, buttonFontSize: 9.0f, buttonHeight: 20f);
 
             u14.McpUndoJournalListContent = DesktopUiTheme.CreateColumn("McpUndoJournalList", contentParent, 3f);
         }

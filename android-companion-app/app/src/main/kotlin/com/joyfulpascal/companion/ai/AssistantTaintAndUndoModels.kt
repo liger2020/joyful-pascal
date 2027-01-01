@@ -38,9 +38,6 @@ data class AssistantTaintContext(
     fun fromExternalMcp(provenance: String = "External tool output") =
       AssistantTaintContext(ContextTaintLevel.ExternalMcpOutput, ContextTaintLevel.ExternalMcpOutput.auditLabel, provenance)
 
-    fun fromClipboard(provenance: String = "Clipboard input") =
-      AssistantTaintContext(ContextTaintLevel.ClipboardInput, ContextTaintLevel.ClipboardInput.auditLabel, provenance)
-
     fun combine(a: AssistantTaintContext?, b: AssistantTaintContext?): AssistantTaintContext {
       if (a == null || !a.isTainted) return b ?: Clean
       if (b == null || !b.isTainted) return a

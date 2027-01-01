@@ -15,6 +15,7 @@ import {
   applyRenderStyleToModelRoot,
   bakePbrEnvironmentTexture,
 } from './pbrStyle.js';
+import { normalizeToken } from './mathAndDisposeUtils.js';
 
 export const GROUP_FORMATIONS = ['Duo', 'Triangle', 'VShape'];
 export const GROUP_SYNC_PATTERNS = ['Unison', 'Mirror', 'CanonWave'];
@@ -70,14 +71,14 @@ const MIN_PAIRWISE_SEPARATION_M = 0.78;
 const TARGET_MIN_SEPARATION_M = 0.795;
 
 export function normalizeGroupFormation(raw) {
-  const norm = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const norm = normalizeToken(raw);
   if (norm === 'triangle' || norm === 'tri') return 'Triangle';
   if (norm === 'vshape' || norm === 'v') return 'VShape';
   return 'Duo';
 }
 
 export function normalizeGroupSyncPattern(raw) {
-  const norm = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const norm = normalizeToken(raw);
   if (norm === 'mirror') return 'Mirror';
   if (norm === 'canonwave' || norm === 'canon' || norm === 'wave') return 'CanonWave';
   return 'Unison';

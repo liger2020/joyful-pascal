@@ -1651,14 +1651,7 @@ namespace JoyfulPascal.Desktop.Sync
                     return (false, false, 0L, "Refused reparse point in final asset destination.");
                 }
 
-                if (File.Exists(finalPath))
-                {
-                    File.Replace(partPath, finalPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-                }
-                else
-                {
-                    File.Move(partPath, finalPath);
-                }
+                AtomicFileHelper.ReplaceOrMoveAtomic(partPath, finalPath);
 
                 lock (_stateLock)
                 {

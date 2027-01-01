@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Storage
@@ -377,7 +378,7 @@ namespace JoyfulPascal.Desktop.Storage
         {
             if (string.IsNullOrWhiteSpace(legacyPath) || !File.Exists(legacyPath)) return;
             if (ManagedPdfTextExtractor.HasReparsePointInPath(legacyPath)) return;
-            try { File.Delete(legacyPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            AtomicFileHelper.TryDeleteTempFile(legacyPath, nameof(StudyVaultStorageService));
         }
 
         public StudyConceptGraphDto LoadConceptGraphLocked()
@@ -470,11 +471,11 @@ namespace JoyfulPascal.Desktop.Storage
             RemoveDocFromCacheLocked(docId);
             if (TryResolveSafeShardPath(_docsDir, docId, ".dat", out string docPath) && File.Exists(docPath))
             {
-                try { File.Delete(docPath); } catch (IOException) { }
+                AtomicFileHelper.TryDeleteTempFile(docPath, nameof(StudyVaultStorageService));
             }
             if (TryResolveSafeShardPath(_vectorsDir, docId, ".vec", out string vecPath) && File.Exists(vecPath))
             {
-                try { File.Delete(vecPath); } catch (IOException) { }
+                AtomicFileHelper.TryDeleteTempFile(vecPath, nameof(StudyVaultStorageService));
             }
         }
 
@@ -493,8 +494,10 @@ namespace JoyfulPascal.Desktop.Storage
                     }
                 }
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Debug.LogWarning($"[StudyVaultStorageService] Disk usage scan skipped: {ex.Message}");
+            }
             return total;
         }
 
@@ -653,55 +656,21 @@ namespace JoyfulPascal.Desktop.Storage
                     throw new IOException("Refusing to write into a reparse point directory.");
                 }
             }
-            string tmpPath = targetPath + ".tmp_" + Guid.NewGuid().ToString("N");
-            try
-            {
-                using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192, FileOptions.WriteThrough))
-                {
-                    fs.Write(bytes, 0, bytes.Length);
-                    fs.Flush(flushToDisk: true);
-                }
 
-                Exception lastErr = null;
-                for (int attempt = 0; attempt < AtomicReplaceMaxAttempts; attempt++)
+            AtomicFileHelper.WriteAllBytesAtomic(
+                targetPath,
+                bytes,
+                writeThrough: true,
+                maxReplaceAttempts: AtomicReplaceMaxAttempts,
+                retryBaseDelayMs: 15,
+                tempSuffix: ".tmp_",
+                preSwapGuard: path =>
                 {
-                    try
+                    if (ManagedPdfTextExtractor.HasReparsePointInPath(path))
                     {
-                        if (ManagedPdfTextExtractor.HasReparsePointInPath(targetPath))
-                        {
-                            throw new IOException("Target vault path became a reparse point before atomic swap.");
-                        }
-                        if (File.Exists(targetPath))
-                        {
-                            File.Replace(tmpPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-                        }
-                        else
-                        {
-                            File.Move(tmpPath, targetPath);
-                        }
-                        lastErr = null;
-                        break;
+                        throw new IOException("Target vault path became a reparse point before atomic swap.");
                     }
-                    catch (IOException ex) when (attempt + 1 < AtomicReplaceMaxAttempts)
-                    {
-                        lastErr = ex;
-                        System.Threading.Thread.Sleep(15 * (attempt + 1));
-                    }
-                    catch (UnauthorizedAccessException ex) when (attempt + 1 < AtomicReplaceMaxAttempts)
-                    {
-                        lastErr = ex;
-                        System.Threading.Thread.Sleep(15 * (attempt + 1));
-                    }
-                }
-                if (lastErr != null) throw lastErr;
-            }
-            finally
-            {
-                if (File.Exists(tmpPath))
-                {
-                    try { File.Delete(tmpPath); } catch (IOException) { }
-                }
-            }
+                });
         }
 
         private void PruneOrphanShardsLocked(string dir, string ext, HashSet<string> activeDocIds)
@@ -715,11 +684,14 @@ namespace JoyfulPascal.Desktop.Storage
                     string id = Path.GetFileNameWithoutExtension(files[i]);
                     if (!activeDocIds.Contains(id) && !ManagedPdfTextExtractor.HasReparsePointInPath(files[i]))
                     {
-                        try { File.Delete(files[i]); } catch (IOException) { }
+                        AtomicFileHelper.TryDeleteTempFile(files[i], nameof(StudyVaultStorageService));
                     }
                 }
             }
-            catch (IOException) { }
+            catch (IOException ex)
+            {
+                Debug.LogWarning($"[StudyVaultStorageService] Orphan shard prune skipped: {ex.Message}");
+            }
         }
     }
 }

@@ -83,14 +83,7 @@ namespace JoyfulPascal.Desktop.AI
         public static string ComputeSha256Hex(byte[] bytes)
         {
             if (bytes == null) return string.Empty;
-            using var sha = SHA256.Create();
-            byte[] hash = sha.ComputeHash(bytes);
-            var sb = new StringBuilder(hash.Length * 2);
-            for (int i = 0; i < hash.Length; i++)
-            {
-                sb.Append(hash[i].ToString("x2"));
-            }
-            return sb.ToString();
+            return AtomicFileHelper.ComputeSha256Hex(bytes);
         }
 
         public static FilePreWriteSnapshot CaptureFilePreWrite(string targetPath, bool includeFullContentSnapshot = false)
@@ -698,43 +691,13 @@ namespace JoyfulPascal.Desktop.AI
 
         private static void WriteBytesAtomic(string canonicalPath, byte[] data)
         {
-            string tempPath = canonicalPath + ".undo.tmp." + Guid.NewGuid().ToString("N").Substring(0, 8);
-            try
-            {
-                using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-                {
-                    fs.Write(data, 0, data.Length);
-                    fs.Flush(flushToDisk: true);
-                }
-
-                const int MaxAttempts = 5;
-                for (int attempt = 1; attempt <= MaxAttempts; attempt++)
-                {
-                    try
-                    {
-                        if (File.Exists(canonicalPath))
-                        {
-                            File.Replace(tempPath, canonicalPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-                        }
-                        else
-                        {
-                            File.Move(tempPath, canonicalPath);
-                        }
-                        return;
-                    }
-                    catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < MaxAttempts)
-                    {
-                        System.Threading.Thread.Sleep(20 * attempt);
-                    }
-                }
-            }
-            finally
-            {
-                if (File.Exists(tempPath))
-                {
-                    SafeExecution.TryBestEffort(() => File.Delete(tempPath));
-                }
-            }
+            AtomicFileHelper.WriteAllBytesAtomic(
+                canonicalPath,
+                data,
+                writeThrough: true,
+                maxReplaceAttempts: 5,
+                retryBaseDelayMs: 20,
+                tempSuffix: ".undo.tmp.");
         }
     }
 }

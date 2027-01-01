@@ -15,7 +15,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Living Memory Scrapbook &amp; Anniversary Episodes sub-panel inside Creative Studio Tab 2
     /// without adding a 16th drawer controller (_controllers.Count remains 15).
     /// </summary>
-    internal sealed class CreativeScrapbookSection : IDisposable
+    internal sealed class CreativeScrapbookSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private ScrapbookUiView _view;

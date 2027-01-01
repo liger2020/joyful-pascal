@@ -23,6 +23,7 @@ import {
   getActiveArkitSpeechWeights,
   getCurrentScaledSpeechFrame,
 } from './lipSyncCoarticulation.js';
+import { clamp01, normalizeToken } from './mathAndDisposeUtils.js';
 
 export const MAX_LIVE_POSE_JSON_CHARS = 16384;
 export const LIVE_POSE_EXPIRY_SEC = 0.75;
@@ -165,14 +166,9 @@ let _hasTouchedRawArkit = false;
 let _speechDominance01 = 0.0;
 let _activeFingerCount = 0;
 
-function clamp01(v) {
-  const n = Number(v);
-  return Number.isFinite(n) ? THREE.MathUtils.clamp(n, 0.0, 1.0) : 0.0;
-}
-
 function resolveVrmBoneName(rawKey) {
   if (!rawKey) return null;
-  const clean = String(rawKey).trim().replace(/[_\-\s]+/g, '').toLowerCase();
+  const clean = normalizeToken(rawKey);
   return Object.prototype.hasOwnProperty.call(LIVE_POSE_BONE_ALIASES, clean)
     ? LIVE_POSE_BONE_ALIASES[clean]
     : null;

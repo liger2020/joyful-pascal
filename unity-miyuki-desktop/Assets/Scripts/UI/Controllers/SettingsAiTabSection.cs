@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Collaborator handling the AI &amp; Memory tab of the Settings drawer: LM Studio lifecycle,
     /// model discovery/selection, pinned memories, and portable JSON backup import/export.
     /// </summary>
-    internal sealed class SettingsAiTabSection
+    internal sealed class SettingsAiTabSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private readonly Action _syncAllSettingsControls;
@@ -590,6 +590,11 @@ namespace JoyfulPascal.Desktop.UI
             _ctx.SaveDesktopSettings();
             _syncAllSettingsControls?.Invoke();
             RebuildModelsList();
+        }
+
+        public void Dispose()
+        {
+            _isConnectingLmStudio = false;
         }
 
         private void SetLmStudioConnectBusyUi(bool busy)

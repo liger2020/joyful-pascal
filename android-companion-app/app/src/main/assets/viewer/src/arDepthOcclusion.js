@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
 import { getMotionMatchingDiagnostics } from './motionMatching.js';
+import { sanitizeFinite } from './mathAndDisposeUtils.js';
 
 const DEFAULT_W = 64;
 const DEFAULT_H = 48;
@@ -26,11 +27,6 @@ const depthState = {
   bytes: new Uint8Array(DEFAULT_W * DEFAULT_H),
   texture: null,
 };
-
-function sanitizeFinite(v, fallback = 0) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 function decodeBase64Into(b64, dst) {
   if (!b64 || typeof b64 !== 'string') return 0;

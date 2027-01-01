@@ -36,7 +36,6 @@ EXPECTED_BRIDGE_METHODS = [
     "setBodyProportions",
     "resetBodyMorphs",
     "setCameraPreset",
-    "setCameraView",
     "setEnvironmentPreset",
     "setLookAtTarget",
     "setArPassthrough",
@@ -498,10 +497,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (61 methods: 59 prior + U5 Live Pose Mirror setLivePoseFrame/clearLivePose + sanitization/clamping)
+      // 5. bridge.js (60 methods: 61 prior minus retired v1 alias setCameraView + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 61, String(expectedMethods.length));
+      check('bridge_method_count', expectedMethods.length === 60, String(expectedMethods.length));
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -656,7 +655,7 @@ def test_v8_es_module_unit_contracts() -> None:
       viewerState.currentVRM = null;
 
       bridge.setCameraPreset('face');
-      bridge.setCameraView('full');
+      bridge.setCameraPreset('full');
       bridge.setEnvironmentPreset('Midnight Neon');
       bridge.setBodyMorph('Body_Bust_Size', 0.75);
       bridge.resetBodyMorphs();
@@ -2992,7 +2991,7 @@ def test_c1_socratic_holo_chalk_board_in_real_v8() -> None:
 
         const bridge = createCompanionBridge();
         const expectedMethods = {json.dumps(EXPECTED_BRIDGE_METHODS)};
-        check('c1_bridge_61_methods', expectedMethods.length === 61 && expectedMethods.every((m) => typeof bridge[m] === 'function'));
+        check('c1_bridge_60_methods', expectedMethods.length === 60 && expectedMethods.every((m) => typeof bridge[m] === 'function'));
         check('c1_sanitize_side', sanitizeHighlightSide('PRO') === 'pro' && sanitizeHighlightSide('xss') === 'none');
 
         // 1. Invalid JSON rejected cleanly
@@ -3465,7 +3464,7 @@ def test_u3_spz_sh3_khr_glb_and_depth_occlusion_v8() -> None:
     """Real Chromium V8 + SwiftShader WebGL2 verification for Roadmap #8 (U3):
     48B SH3 packing/eval parity, SPZ v3 SH3 + flags decode, KHR_gaussian_splatting GLB
     (raw + spz_2 + security rejections), NearestFilter SH3 texture, live WebGL2 SH3
-    color shift, foreground opaque mesh depth occlusion, and CompanionBridge == 61 lock.
+    color shift, foreground opaque mesh depth occlusion, and CompanionBridge == 60 lock.
     """
     golden_path = REPO_ROOT / "tests" / "golden" / "u3_gsplat_sh3_spz_glb_vectors.json"
     assert golden_path.is_file()
@@ -3545,7 +3544,7 @@ def test_u3_spz_sh3_khr_glb_and_depth_occlusion_v8() -> None:
     (async () => {{
     try {{
       const bridge = createCompanionBridge();
-      check('u3_bridge_still_61_methods', Object.keys(bridge).length === 61, String(Object.keys(bridge).length));
+      check('u3_bridge_still_60_methods', Object.keys(bridge).length === 60, String(Object.keys(bridge).length));
 
       // 1. 48B SH3 packing & eval parity vs golden vector
       const vec = GOLDEN.sh3PackingVector;
@@ -3773,7 +3772,7 @@ def test_u4_lookdev_shader_lab_and_sdf_baker_v8():
     - 2-pass Felzenszwalb-Huttenlocher synthetic hemisphere SDF bake invariants
     - Non-destructive Dual-Style Shader Lab apply + exact baseline restore
     - Bundled shiba_miyuki.vrm skip vs custom VRM auto-bake + clean dispose
-    - Sibling window.MiyukiVisualLabBridge while window.CompanionBridge stays strictly 61 methods
+    - Sibling window.MiyukiVisualLabBridge while window.CompanionBridge stays strictly 60 methods
     """
     golden_path = REPO_ROOT / "tests" / "golden" / "u4_sdf_microcrease_shaderlab_vectors.json"
     golden_json = golden_path.read_text(encoding="utf-8")
@@ -3820,9 +3819,9 @@ def test_u4_lookdev_shader_lab_and_sdf_baker_v8():
     }}
 
     try {{
-      // 1. CompanionBridge strictly 61 methods; sibling MiyukiVisualLabBridge installed cleanly
+      // 1. CompanionBridge strictly 60 methods; sibling MiyukiVisualLabBridge installed cleanly
       const companionBridge = createCompanionBridge();
-      check('u4_companion_bridge_locked_61', Object.keys(companionBridge).length === 61,
+      check('u4_companion_bridge_locked_60', Object.keys(companionBridge).length === 60,
         'got=' + Object.keys(companionBridge).length);
 
       const labBridge = installVisualLabBridge();
@@ -3982,7 +3981,7 @@ def test_f6_lumen_mirror_light_sh3_probe_and_cel_quantizer_v8():
     - Exact 3-band Anime cel quantizer against all 8 golden cases
     - <= +/-18% external tint clamping
     - Live THREE.LightProbe attachment for SemiRealisticPBR vs 3-band MToon cel modulation + EcoOff exact restore
-    - Thermal tier coupling & window.CompanionBridge strictly 61 methods
+    - Thermal tier coupling & window.CompanionBridge strictly 60 methods
     """
     golden_path = REPO_ROOT / "tests" / "golden" / "f6_lumen_mirror_light_vectors.json"
     golden_json = golden_path.read_text(encoding="utf-8")
@@ -4031,8 +4030,8 @@ def test_f6_lumen_mirror_light_sh3_probe_and_cel_quantizer_v8():
     }}
 
     try {{
-      // 1. Bridge lock: CompanionBridge strictly 61 methods
-      check('f6_companion_bridge_locked_61', Object.keys(createCompanionBridge()).length === 61);
+      // 1. Bridge lock: CompanionBridge strictly 60 methods
+      check('f6_companion_bridge_locked_60', Object.keys(createCompanionBridge()).length === 60);
 
       // 2. Exact L2 SH3 directional irradiance golden vectors
       const shSpec = GOLDEN.sh3_irradiance;
@@ -4158,7 +4157,7 @@ def test_f6_lumen_mirror_light_sh3_probe_and_cel_quantizer_v8():
 
 
 def test_c14_mood_weather_engine_v8():
-    """Round 1 (#42 / C14): verifies Three.js Mood Weather particles, thermal scaling, AR hiding, clamped SH3 tint, and 61-method CompanionBridge lock."""
+    """Round 1 (#42 / C14): verifies Three.js Mood Weather particles, thermal scaling, AR hiding, clamped SH3 tint, and 60-method CompanionBridge lock."""
     runner_html = """<!DOCTYPE html>
 <html>
 <head>
@@ -4199,7 +4198,7 @@ def test_c14_mood_weather_engine_v8():
 
     try {
       const compBridge = createCompanionBridge();
-      check('c14_companion_bridge_locked_61', Object.keys(compBridge).length === 61);
+      check('c14_companion_bridge_locked_60', Object.keys(compBridge).length === 60);
 
       sceneContext.scene = new THREE.Scene();
       registerLumenMirrorHooks();
@@ -4317,7 +4316,7 @@ def test_c14_mood_weather_engine_v8():
 
 
 def test_u7_motion_matching_and_ar_depth_v8():
-    """Round 2 (#40 / U7): verifies JS 24D KD-tree, SO(3) critically-damped inertializer, clamped surface contact IK, AR depth occlusion texture, and 61-method CompanionBridge lock."""
+    """Round 2 (#40 / U7): verifies JS 24D KD-tree, SO(3) critically-damped inertializer, clamped surface contact IK, AR depth occlusion texture, and 60-method CompanionBridge lock."""
     golden_text = (REPO_ROOT / "tests" / "golden" / "u7_motion_matching_depth_ik_vectors.json").read_text(encoding="utf-8")
     runner_html = f"""<!DOCTYPE html>
 <html>
@@ -4364,7 +4363,7 @@ def test_u7_motion_matching_and_ar_depth_v8():
 
     try {{
       const compBridge = createCompanionBridge();
-      check('u7_companion_bridge_locked_61', Object.keys(compBridge).length === 61);
+      check('u7_companion_bridge_locked_60', Object.keys(compBridge).length === 60);
 
       // 1. Exact inertializer spring golden vectors
       let springOk = true;
@@ -4509,10 +4508,10 @@ def test_u16_cinema_mv_photo2_v8() -> None:
     }}
 
     try {{
-      // 1. CompanionBridge stays strictly locked at 61 methods; U16 uses sibling window.MiyukiCinemaBridge
+      // 1. CompanionBridge stays strictly locked at 60 methods; U16 uses sibling window.MiyukiCinemaBridge
       const compBridge = installCompanionBridge();
       const cinBridge = installCinemaBridge();
-      check('u16_companion_bridge_locked_61', Object.keys(compBridge).length === 61, String(Object.keys(compBridge).length));
+      check('u16_companion_bridge_locked_60', Object.keys(compBridge).length === 60, String(Object.keys(compBridge).length));
       check('u16_sibling_cinema_bridge_installed',
         window.MiyukiCinemaBridge === cinBridge &&
         typeof cinBridge.evaluateCinemaCamera === 'function' &&

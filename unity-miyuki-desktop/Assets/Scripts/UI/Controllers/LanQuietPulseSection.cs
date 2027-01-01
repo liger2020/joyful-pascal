@@ -10,11 +10,13 @@ namespace JoyfulPascal.Desktop.UI
     /// controls inside LanSyncController. Resolves QuietPulseService via CompanionContext so
     /// LanSyncController stays strictly below its 650-line ceiling.
     /// </summary>
-    internal sealed class LanQuietPulseSection : IDisposable
+    internal sealed class LanQuietPulseSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private QuietPulseUiView _ui;
         private QuietPulseService _service;
+        private bool _subscribed;
+        private bool _disposed;
         private bool _suppress;
         private bool _expanded;
 
@@ -104,11 +106,15 @@ namespace JoyfulPascal.Desktop.UI
 
         private void ResolveService()
         {
-            if (_service != null || _ctx?.CompanionContext == null) return;
+            if (_disposed || _service != null || _ctx?.CompanionContext == null) return;
             if (_ctx.CompanionContext.TryGetService<QuietPulseService>(out QuietPulseService svc))
             {
                 _service = svc;
-                _service.OnStateChanged += HandleServiceStateChanged;
+                if (!_subscribed)
+                {
+                    _service.OnStateChanged += HandleServiceStateChanged;
+                    _subscribed = true;
+                }
             }
         }
 
@@ -196,10 +202,14 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
-            if (_service != null)
+            if (_disposed) return;
+            _disposed = true;
+            if (_service != null && _subscribed)
             {
                 _service.OnStateChanged -= HandleServiceStateChanged;
+                _subscribed = false;
             }
+            _service = null;
         }
     }
 }

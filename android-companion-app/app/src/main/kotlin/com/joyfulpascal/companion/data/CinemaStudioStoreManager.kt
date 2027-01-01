@@ -1,8 +1,6 @@
 package com.joyfulpascal.companion.data
 
 import android.content.SharedPreferences
-import androidx.core.content.edit
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
@@ -10,34 +8,21 @@ import kotlinx.serialization.json.Json
  * and Photo Studio 2.0 preferences (keeps CompanionSettings strictly at 24 fields).
  */
 internal class CinemaStudioStoreManager(
-  private val prefs: SharedPreferences,
-  private val json: Json,
-  private val cryptoManager: CryptoManager,
-  private val repoLock: Any,
-  private val encryptFn: (String) -> String? = cryptoManager::encryptOrNull
+  prefs: SharedPreferences,
+  json: Json,
+  cryptoManager: CryptoManager,
+  repoLock: Any,
+  encryptFn: (String) -> String? = cryptoManager::encryptOrNull,
+  decryptFn: (String) -> String? = EncryptedJsonPrefStore.defaultDecryptFn(cryptoManager)
 ) {
-  fun loadState(): CinemaStudioPrefsState = synchronized(repoLock) {
-    val encrypted = prefs.getString(KEY_CINEMA_STUDIO_STATE, null) ?: return@synchronized CinemaStudioPrefsState()
-    runCatching {
-      val decrypted = cryptoManager.decrypt(encrypted)
-      if (cryptoManager.isEncrypted(decrypted) || decrypted.isBlank()) {
-        CinemaStudioPrefsState()
-      } else {
-        json.decodeFromString<CinemaStudioPrefsState>(decrypted).sanitized()
-      }
-    }.getOrElse { e ->
-      safeRepoLogW(TAG, "Failed decoding CinemaStudioPrefsState; returning defaults", e)
-      CinemaStudioPrefsState()
-    }
-  }
+  private val store = EncryptedJsonPrefStore(
+    prefs, json, cryptoManager, repoLock, KEY_CINEMA_STUDIO_STATE,
+    CinemaStudioPrefsState.serializer(), TAG, { CinemaStudioPrefsState() }, { it.sanitized() },
+    encryptFn, decryptFn
+  )
 
-  fun saveState(state: CinemaStudioPrefsState): CinemaStudioPrefsState = synchronized(repoLock) {
-    val safe = state.sanitized()
-    val encrypted = encryptFn(json.encodeToString(safe))
-      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for CinemaStudioPrefsState; refusing plaintext write.")
-    prefs.edit { putString(KEY_CINEMA_STUDIO_STATE, encrypted) }
-    safe
-  }
+  fun loadState(): CinemaStudioPrefsState = store.load()
+  fun saveState(state: CinemaStudioPrefsState): CinemaStudioPrefsState = store.save(state)
 
   companion object {
     private const val TAG = "CinemaStudioStoreManager"

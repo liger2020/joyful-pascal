@@ -151,8 +151,11 @@ namespace JoyfulPascal.Desktop.UI
         public void Dispose()
         {
             _moodWeatherSection?.Dispose();
+            _moodWeatherSection = null;
             _flowGuardianSection?.Dispose();
+            _flowGuardianSection = null;
             _realityLockSection?.Dispose();
+            _realityLockSection = null;
         }
 
         public void SyncBackdropCustomizations()

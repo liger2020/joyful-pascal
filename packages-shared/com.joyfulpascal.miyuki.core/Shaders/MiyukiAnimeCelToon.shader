@@ -32,7 +32,7 @@ Shader "JoyfulPascal/AnimeCelToon"
         _DstBlend ("Dst Blend", Float) = 0
         _ZWrite ("ZWrite", Float) = 1
 
-        _SkyGradientMode ("Sky Gradient Mode (0=Off, 1=Legacy, 2=PaintedVista)", Float) = 0
+        _SkyGradientMode ("Sky Gradient Mode (0=Off, 2=PaintedVista)", Float) = 0
         _GlassMode ("Window Glass Mode", Float) = 0
         _VistaRefractMap ("Vista Refract Source", 2D) = "black" {}
         _VistaBlendMap ("Vista Blend Target", 2D) = "black" {}
@@ -517,41 +517,6 @@ Shader "JoyfulPascal/AnimeCelToon"
                     col = lerp(col * _ShadeColor.rgb, col, lerp(1.0h, aoFactor.directAmbientOcclusion, 0.72h));
                 }
                 #endif
-
-                // Legacy procedural skyline fallback (_SkyGradientMode == 1)
-                if (_SkyGradientMode > 0.5h && _SkyGradientMode <= 1.5h)
-                {
-                    half skyV = saturate(input.uv.y);
-                    half skyU = saturate(input.uv.x);
-                    half maxC = max(tex.r, max(tex.g, tex.b));
-                    bool isBuildingBody = (maxC < 0.28h) && (skyV < 0.38h);
-                    bool isBuildingWin = (tex.r > 0.84h && tex.g > 0.72h && tex.b < 0.70h && skyV < 0.36h);
-
-                    if (isBuildingBody)
-                    {
-                        col = _SkyBuildingTint.rgb + _WeatherGlowColor.rgb * (_WeatherGlowIntensity * 0.28h);
-                    }
-                    else if (isBuildingWin)
-                    {
-                        half3 litCol = lerp(_SkyBuildingTint.rgb * 1.15h, half3(1.0h, 0.88h, 0.60h), saturate(_SkyWindowLightScale));
-                        col = litCol;
-                    }
-                    else
-                    {
-                        half3 skyGrad = lerp(_SkyHorizonColor.rgb, _SkyTopColor.rgb, pow(skyV, 0.72h));
-                        half cloudWave = sin(skyU * 9.0h + 0.4h) * cos(skyV * 11.0h - 0.8h) + 0.35h * sin(skyU * 18.0h - skyV * 6.0h);
-                        half cloudMask = smoothstep(0.28h, 0.85h, cloudWave) * smoothstep(0.18h, 0.42h, skyV) * smoothstep(0.88h, 0.55h, skyV);
-                        skyGrad = lerp(skyGrad, lerp(_SkyHorizonColor.rgb, half3(1.0h, 0.96h, 0.98h), 0.45h), cloudMask * 0.32h);
-                        float2 bodyCenter = float2(0.76, 0.74);
-                        float bodyDist = distance(float2(skyU, skyV), bodyCenter);
-                        half halo = pow(saturate(1.0h - bodyDist / 0.22h), 2.2h) * 0.42h;
-                        half disc = smoothstep(0.044h, 0.036h, bodyDist);
-                        skyGrad += _SkySunMoonColor.rgb * halo;
-                        skyGrad = lerp(skyGrad, _SkySunMoonColor.rgb, disc * 0.92h);
-                        skyGrad += _WeatherGlowColor.rgb * _WeatherGlowIntensity;
-                        col = skyGrad;
-                    }
-                }
 
                 half outAlpha = (_Surface > 0.5) ? tex.a : 1.0h;
                 if (_WeatherGlowIntensity > 0.01h && _Surface > 0.5)

@@ -33,227 +33,79 @@ namespace JoyfulPascal.Desktop.UI
 
     /// <summary>
     /// Builds the compact glassmorphic F4 Gentle Sense card inside Settings -> Voice &amp; Desktop tab.
-    /// Zero Win32 P/Invoke; strictly uGUI + TMP SDF.
+    /// Zero native interop; strictly uGUI + TMP SDF.
     /// </summary>
     internal static class StudioGentleSenseBuilder
     {
+        private static readonly (string label, GentleSenseSensitivityProfile profile)[] ProfileEntries =
+        {
+            ("Standard", GentleSenseSensitivityProfile.Standard),
+            ("Wide (ND)", GentleSenseSensitivityProfile.WideCadence),
+            ("Quiet", GentleSenseSensitivityProfile.QuietMinimal)
+        };
+
         internal static void BuildGentleSenseSection(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
         {
             if (parent == null || view == null) return;
-            if (view.VisualLabView == null)
-            {
-                view.VisualLabView = new VisualLabUiView();
-            }
-
+            view.VisualLabView ??= new VisualLabUiView();
             var ui = new GentleSenseUiView();
             view.VisualLabView.GentleSenseView = ui;
 
-            Image card = DesktopUiTheme.CreatePanel(
-                "F4GentleSenseCard",
-                parent,
-                theme.RoundedPanelSprite,
-                DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite,
-                DesktopUiTheme.AccentAmber,
-                raycastTarget: false);
-            var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(8, 8, 6, 6);
-            vlg.spacing = 4f;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
+            Image card = UiBuilderPrimitives.CreateFeatureCard(
+                "F4GentleSenseCard", parent, theme, DesktopUiTheme.AccentAmber);
             ui.CardRoot = card.gameObject;
+            Transform root = card.transform;
 
-            RectTransform hdr = DesktopUiTheme.CreateRow("GentleHeaderRow", card.transform, 4f, 20f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText(
-                "GentleHeader",
-                hdr,
-                theme,
-                "F4 Gentle Sense • Local DSP",
-                10.5f,
-                DesktopUiTheme.AccentAmber,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            ui.PurgeRamButton = DesktopUiTheme.CreateButton(
-                "GentlePurgeRamBtn",
-                hdr,
-                theme,
-                "Purge RAM",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentRose,
-                8.8f,
-                74f,
-                20f,
-                true,
-                out _);
+            UiBuilderPrimitives.CreateHeaderActionRow(
+                "GentleHeaderRow", root, theme,
+                "GentleHeader", "F4 Gentle Sense • Local DSP", DesktopUiTheme.AccentAmber,
+                "GentlePurgeRamBtn", "Purge RAM", DesktopUiTheme.AccentRose, 74f,
+                out ui.PurgeRamButton, out _,
+                rowSpacing: 4f, rowHeight: 20f, titleFontSize: 10.5f, buttonFontSize: 8.8f);
 
-            ui.StatusText = DesktopUiTheme.CreateText(
-                "GentleStatusText",
-                card.transform,
-                theme,
-                "Off (Opt-In Required • 0 Telemetry)",
-                9.3f,
-                DesktopUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold,
-                wrap: true);
-
+            ui.StatusText = UiBuilderPrimitives.CreateWrappedText(
+                "GentleStatusText", root, theme, "Off (Opt-In Required • 0 Telemetry)", 9.3f, DesktopUiTheme.TextPrimary, FontStyles.Bold);
             ui.MasterOptInToggle = DesktopUiTheme.CreateToggle(
-                "GentleMasterOptInToggle",
-                card.transform,
-                theme,
-                "Enable Gentle Sense (RAM-Only Opt-In)",
-                9.8f,
-                false);
+                "GentleMasterOptInToggle", root, theme, "Enable Gentle Sense (RAM-Only Opt-In)", 9.8f, false);
 
-            DesktopUiTheme.CreateText(
-                "GentleKillSwitchesHeader",
-                card.transform,
-                theme,
-                "Per-Signal Kill Switches",
-                8.8f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader(
+                "GentleKillSwitchesHeader", root, theme, "Per-Signal Kill Switches", DesktopUiTheme.TextMuted, 8.8f);
+            ui.VocalProsodyToggle = DesktopUiTheme.CreateToggle("GentleVocalToggle", root, theme, "Vocal Prosody Pitch/RMS (No Audio)", 9.2f, true);
+            ui.CadenceTimestampsToggle = DesktopUiTheme.CreateToggle("GentleCadenceToggle", root, theme, "Burst/Pause Timestamps (0 Keystrokes)", 9.2f, true);
+            ui.FeedMoodWeatherToggle = DesktopUiTheme.CreateToggle("GentleMoodFeedToggle", root, theme, "Feed C14 Mood Weather & Warmth", 9.2f, true);
+            ui.GentleNudgesToggle = DesktopUiTheme.CreateToggle("GentleNudgesToggle", root, theme, "Gentle Break Suggestions", 9.2f, true);
 
-            ui.VocalProsodyToggle = DesktopUiTheme.CreateToggle(
-                "GentleVocalToggle",
-                card.transform,
-                theme,
-                "Vocal Prosody Pitch/RMS (No Audio)",
-                9.2f,
-                true);
-
-            ui.CadenceTimestampsToggle = DesktopUiTheme.CreateToggle(
-                "GentleCadenceToggle",
-                card.transform,
-                theme,
-                "Burst/Pause Timestamps (0 Keystrokes)",
-                9.2f,
-                true);
-
-            ui.FeedMoodWeatherToggle = DesktopUiTheme.CreateToggle(
-                "GentleMoodFeedToggle",
-                card.transform,
-                theme,
-                "Feed C14 Mood Weather & Warmth",
-                9.2f,
-                true);
-
-            ui.GentleNudgesToggle = DesktopUiTheme.CreateToggle(
-                "GentleNudgesToggle",
-                card.transform,
-                theme,
-                "Gentle Break Suggestions",
-                9.2f,
-                true);
-
-            RectTransform profRow = DesktopUiTheme.CreateRow("GentleProfileRow", card.transform, 3f, 22f);
+            RectTransform profRow = DesktopUiTheme.CreateRow("GentleProfileRow", root, 3f, 22f);
             ui.ProfileButtons.Clear();
-            var profiles = new[]
-            {
-                ("Standard", GentleSenseSensitivityProfile.Standard),
-                ("Wide (ND)", GentleSenseSensitivityProfile.WideCadence),
-                ("Quiet", GentleSenseSensitivityProfile.QuietMinimal)
-            };
-            for (int i = 0; i < profiles.Length; i++)
-            {
-                (string lbl, GentleSenseSensitivityProfile prof) = profiles[i];
-                Button btn = DesktopUiTheme.CreateButton(
-                    $"GentleProf_{prof}",
-                    profRow,
-                    theme,
-                    lbl,
-                    DesktopUiTheme.ButtonBg,
-                    DesktopUiTheme.TextPrimary,
-                    8.8f,
-                    null,
-                    22f,
-                    true,
-                    out _);
-                btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                ui.ProfileButtons[prof] = btn;
-            }
+            UiBuilderPrimitives.PopulateChipRow(
+                profRow, theme, ProfileEntries, "GentleProf_", DesktopUiTheme.TextPrimary, 8.8f, 22f, ui.ProfileButtons);
 
-            RectTransform actionRow = DesktopUiTheme.CreateRow("GentleActionRow", card.transform, 4f, 22f);
-            ui.WhyToggleButton = DesktopUiTheme.CreateButton(
-                "GentleWhyBtn",
-                actionRow,
-                theme,
-                "Why did you notice? [+]",
-                DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan,
-                8.8f,
-                null,
-                22f,
-                true,
-                out ui.WhyToggleLabel);
-            ui.WhyToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-
+            RectTransform actionRow = DesktopUiTheme.CreateRow("GentleActionRow", root, 4f, 22f);
+            ui.WhyToggleButton = UiBuilderPrimitives.CreateFlexButton(
+                "GentleWhyBtn", actionRow, theme, "Why did you notice? [+]",
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 8.8f, 22f, out ui.WhyToggleLabel);
             ui.CalibrateButton = DesktopUiTheme.CreateButton(
-                "GentleCalibrateBtn",
-                actionRow,
-                theme,
-                "Calibrate",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentEmerald,
-                8.8f,
-                68f,
-                22f,
-                true,
-                out _);
+                "GentleCalibrateBtn", actionRow, theme, "Calibrate",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 8.8f, 68f, 22f, true, out _);
 
-            Image inspectorPanel = DesktopUiTheme.CreatePanel(
-                "GentleWhyInspector",
-                card.transform,
-                theme.RoundedPanelSprite,
-                DesktopUiTheme.InputBg,
-                theme.RoundedBorderSprite,
-                DesktopUiTheme.BorderCyan,
-                raycastTarget: false);
-            var iVlg = inspectorPanel.gameObject.AddComponent<VerticalLayoutGroup>();
-            iVlg.padding = new RectOffset(6, 6, 5, 5);
-            iVlg.spacing = 3f;
-            iVlg.childForceExpandWidth = true;
-            iVlg.childForceExpandHeight = false;
-            iVlg.childControlWidth = true;
-            iVlg.childControlHeight = true;
+            Image inspectorPanel = UiBuilderPrimitives.CreateFeatureCard(
+                "GentleWhyInspector", root, theme, DesktopUiTheme.BorderCyan,
+                spacing: 3f, padH: 6, padV: 5, bgColor: DesktopUiTheme.InputBg);
             ui.WhyInspectorRoot = inspectorPanel.gameObject;
 
-            ui.WhySummaryText = DesktopUiTheme.CreateText(
-                "GentleWhySummary",
-                inspectorPanel.transform,
-                theme,
+            ui.WhySummaryText = UiBuilderPrimitives.CreateWrappedText(
+                "GentleWhySummary", inspectorPanel.transform, theme,
                 "Gentle Sense is OFF (opt-in required). Zero vocal or cadence telemetry active.",
-                8.8f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.TopLeft,
-                wrap: true);
-
-            ui.WhyFactorsText = DesktopUiTheme.CreateText(
-                "GentleWhyFactors",
-                inspectorPanel.transform,
-                theme,
+                8.8f, DesktopUiTheme.AccentCyan, alignment: TextAlignmentOptions.TopLeft);
+            ui.WhyFactorsText = UiBuilderPrimitives.CreateWrappedText(
+                "GentleWhyFactors", inspectorPanel.transform, theme,
                 "Factors: Vocal 0% • Cadence 0% • Session 0% • Night 0% (RAM: 0v / 0c)",
-                8.6f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.TopLeft,
-                wrap: true);
-
+                8.6f, DesktopUiTheme.TextMuted, alignment: TextAlignmentOptions.TopLeft);
             ui.WhyInspectorRoot.SetActive(false);
 
-            DesktopUiTheme.CreateText(
-                "GentleNonDiagnosticNotice",
-                card.transform,
-                theme,
-                GentleSenseSolver.NonDiagnosticNotice,
-                8.3f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.TopLeft,
-                FontStyles.Italic,
-                wrap: true);
+            UiBuilderPrimitives.CreateWrappedText(
+                "GentleNonDiagnosticNotice", root, theme, GentleSenseSolver.NonDiagnosticNotice,
+                8.3f, DesktopUiTheme.TextMuted, FontStyles.Italic, TextAlignmentOptions.TopLeft);
         }
     }
 }

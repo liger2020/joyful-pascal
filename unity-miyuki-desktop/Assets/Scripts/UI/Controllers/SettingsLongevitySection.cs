@@ -14,7 +14,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Dynamic Render/Splat/SpringBone scaling, and Coalesced Storage Flush).
     /// Zero Win32 P/Invoke; keeps SettingsDrawerController and DesktopCompanionUi safely under 650 lines.
     /// </summary>
-    internal sealed class SettingsLongevitySection : IDisposable
+    internal sealed class SettingsLongevitySection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private readonly Action _onSettingsChanged;

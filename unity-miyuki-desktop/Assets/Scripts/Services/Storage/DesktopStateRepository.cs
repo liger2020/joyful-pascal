@@ -214,39 +214,27 @@ namespace JoyfulPascal.Desktop.Storage
 
         public CompanionSettingsDto LoadCompanionSettings()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(CompanionSettingsFileName, out CompanionSettingsDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeCompanionSettings(loaded);
-                }
-
-                return new CompanionSettingsDto();
-            }
+            return LoadEncryptedSanitized(
+                CompanionSettingsFileName,
+                CompanionBackupSerializer.SanitizeCompanionSettings,
+                () => new CompanionSettingsDto());
         }
 
         public void SaveCompanionSettings(CompanionSettingsDto settings)
         {
-            CompanionSettingsDto safe = CompanionBackupSerializer.SanitizeCompanionSettings(settings);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(CompanionSettingsFileName, safe);
-            }
-
+            CompanionSettingsDto safe = SaveEncryptedSanitized(
+                CompanionSettingsFileName,
+                settings,
+                CompanionBackupSerializer.SanitizeCompanionSettings);
             _eventBus?.Publish(new SettingsUpdatedEvent(safe.Clone(), LoadDesktopSettings()));
         }
 
         public DesktopSettingsDto LoadDesktopSettings()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(DesktopSettingsFileName, out DesktopSettingsDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeDesktopSettings(loaded);
-                }
-
-                return new DesktopSettingsDto();
-            }
+            return LoadEncryptedSanitized(
+                DesktopSettingsFileName,
+                CompanionBackupSerializer.SanitizeDesktopSettings,
+                () => new DesktopSettingsDto());
         }
 
         public void SaveDesktopSettings(DesktopSettingsDto settings)
@@ -562,50 +550,26 @@ namespace JoyfulPascal.Desktop.Storage
 
         public IReadOnlyList<StoryArcProgressDto> LoadStoryArcProgress()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(StoryArcsFileName, out StoryArcStoreDto store) && store != null)
-                {
-                    return CompanionBackupSerializer.SanitizeStoryArcProgress(store.arcs);
-                }
-
-                return new List<StoryArcProgressDto>();
-            }
+            StoryArcStoreDto store = LoadEncryptedSanitized(StoryArcsFileName, null, () => new StoryArcStoreDto());
+            return CompanionBackupSerializer.SanitizeStoryArcProgress(store.arcs);
         }
 
         public void SaveStoryArcProgress(IEnumerable<StoryArcProgressDto> arcs)
         {
-            var store = new StoryArcStoreDto
-            {
-                arcs = CompanionBackupSerializer.SanitizeStoryArcProgress(arcs)
-            };
-
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(StoryArcsFileName, store);
-            }
+            SaveEncryptedSanitized(
+                StoryArcsFileName,
+                new StoryArcStoreDto { arcs = CompanionBackupSerializer.SanitizeStoryArcProgress(arcs) },
+                null);
         }
 
         public McpBridgeStoreDto LoadMcpStore()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(McpBridgeFileName, out McpBridgeStoreDto store) && store != null)
-                {
-                    return CompanionBackupSerializer.SanitizeMcpStore(store);
-                }
-
-                return new McpBridgeStoreDto();
-            }
+            return LoadEncryptedSanitized(McpBridgeFileName, CompanionBackupSerializer.SanitizeMcpStore, () => new McpBridgeStoreDto());
         }
 
         public void SaveMcpStore(McpBridgeStoreDto store)
         {
-            McpBridgeStoreDto safe = CompanionBackupSerializer.SanitizeMcpStore(store);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(McpBridgeFileName, safe);
-            }
+            SaveEncryptedSanitized(McpBridgeFileName, store, CompanionBackupSerializer.SanitizeMcpStore);
         }
 
         public void UpdateMcpStore(Action<McpBridgeStoreDto> mutator)
@@ -613,50 +577,35 @@ namespace JoyfulPascal.Desktop.Storage
             if (mutator == null) return;
             lock (_gate)
             {
-                McpBridgeStoreDto current = TryReadEncryptedJson(McpBridgeFileName, out McpBridgeStoreDto loaded) && loaded != null
-                    ? CompanionBackupSerializer.SanitizeMcpStore(loaded)
-                    : new McpBridgeStoreDto();
+                McpBridgeStoreDto current = LoadEncryptedSanitizedUnlocked(
+                    McpBridgeFileName,
+                    CompanionBackupSerializer.SanitizeMcpStore,
+                    () => new McpBridgeStoreDto());
                 mutator(current);
-                McpBridgeStoreDto safe = CompanionBackupSerializer.SanitizeMcpStore(current);
-                WriteEncryptedJsonAtomic(McpBridgeFileName, safe);
+                WriteEncryptedJsonAtomic(McpBridgeFileName, CompanionBackupSerializer.SanitizeMcpStore(current));
             }
         }
 
         public void AppendMcpAuditEntry(McpAuditEntryDto entry)
         {
             if (entry == null) return;
-            lock (_gate)
-            {
-                McpBridgeStoreDto current = TryReadEncryptedJson(McpBridgeFileName, out McpBridgeStoreDto loaded) && loaded != null
-                    ? CompanionBackupSerializer.SanitizeMcpStore(loaded)
-                    : new McpBridgeStoreDto();
-                current.auditLog.Add(entry.Clone());
-                McpBridgeStoreDto safe = CompanionBackupSerializer.SanitizeMcpStore(current);
-                WriteEncryptedJsonAtomic(McpBridgeFileName, safe);
-            }
+            UpdateMcpStore(current => current.auditLog.Add(entry.Clone()));
         }
 
         public TasksAndRemindersStateDto LoadTasksAndReminders()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(TasksAndRemindersFileName, out TasksAndRemindersStateDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeTasksAndReminders(loaded, CompanionBackupSerializer.MaxLocalReminders);
-                }
-
-                return new TasksAndRemindersStateDto();
-            }
+            return LoadEncryptedSanitized(
+                TasksAndRemindersFileName,
+                loaded => CompanionBackupSerializer.SanitizeTasksAndReminders(loaded, CompanionBackupSerializer.MaxLocalReminders),
+                () => new TasksAndRemindersStateDto());
         }
 
         public void SaveTasksAndReminders(TasksAndRemindersStateDto state)
         {
-            TasksAndRemindersStateDto safe = CompanionBackupSerializer.SanitizeTasksAndReminders(state, CompanionBackupSerializer.MaxLocalReminders);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(TasksAndRemindersFileName, safe);
-            }
-
+            TasksAndRemindersStateDto safe = SaveEncryptedSanitized(
+                TasksAndRemindersFileName,
+                state,
+                s => CompanionBackupSerializer.SanitizeTasksAndReminders(s, CompanionBackupSerializer.MaxLocalReminders));
             _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(safe.Clone()));
         }
 
@@ -1002,210 +951,50 @@ namespace JoyfulPascal.Desktop.Storage
 
         public WatchAlongSettingsDto LoadWatchAlongSettings()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(WatchAlongSettingsFileName, out WatchAlongSettingsDto loaded) && loaded != null)
+            return LoadEncryptedSanitized(
+                WatchAlongSettingsFileName,
+                loaded =>
                 {
                     WatchAlongSettingsDto safe = CompanionBackupSerializer.SanitizeWatchAlongSettings(loaded);
                     safe.enabled = false; // Strictly opt-in on every boot
                     return safe;
-                }
-
-                return new WatchAlongSettingsDto { enabled = false };
-            }
+                },
+                () => new WatchAlongSettingsDto { enabled = false });
         }
 
         public void SaveWatchAlongSettings(WatchAlongSettingsDto settings)
         {
-            WatchAlongSettingsDto safe = CompanionBackupSerializer.SanitizeWatchAlongSettings(settings);
-            safe.enabled = false; // Never auto-arm Watch-Along across restarts
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(WatchAlongSettingsFileName, safe);
-            }
-        }
-
-        public LanternGuardrailsState LoadLanternGuardrailsState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(LanternGuardrailsFileName, out LanternGuardrailsState loaded) && loaded != null)
+            SaveEncryptedSanitized(
+                WatchAlongSettingsFileName,
+                settings,
+                s =>
                 {
-                    loaded.Sanitize();
-                    return loaded;
-                }
-
-                var fresh = new LanternGuardrailsState();
-                fresh.Sanitize();
-                return fresh;
-            }
+                    WatchAlongSettingsDto safe = CompanionBackupSerializer.SanitizeWatchAlongSettings(s);
+                    safe.enabled = false; // Never auto-arm Watch-Along across restarts
+                    return safe;
+                });
         }
 
-        public void SaveLanternGuardrailsState(LanternGuardrailsState state)
-        {
-            LanternGuardrailsState safe = state != null ? state.Clone() : new LanternGuardrailsState();
-            safe.Sanitize();
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(LanternGuardrailsFileName, safe);
-            }
-        }
+        public LanternGuardrailsState LoadLanternGuardrailsState() => LoadEncryptedSelfSanitized<LanternGuardrailsState>(LanternGuardrailsFileName, s => s.Sanitize());
+        public void SaveLanternGuardrailsState(LanternGuardrailsState state) => SaveEncryptedSelfSanitized(LanternGuardrailsFileName, state, s => s.Clone(), s => s.Sanitize());
 
-        public GentleSensePreferences LoadGentleSensePreferences()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(GentleSenseFileName, out GentleSensePreferences loaded) && loaded != null)
-                {
-                    loaded.Sanitize();
-                    return loaded;
-                }
+        public GentleSensePreferences LoadGentleSensePreferences() => LoadEncryptedSelfSanitized<GentleSensePreferences>(GentleSenseFileName, s => s.Sanitize());
+        public void SaveGentleSensePreferences(GentleSensePreferences preferences) => SaveEncryptedSelfSanitized(GentleSenseFileName, preferences, s => s.Clone(), s => s.Sanitize());
 
-                var fresh = new GentleSensePreferences();
-                fresh.Sanitize();
-                return fresh;
-            }
-        }
+        public FlowGuardianPreferences LoadFlowGuardianPreferences() => LoadEncryptedSelfSanitized<FlowGuardianPreferences>(FlowGuardianFileName, s => s.Sanitize());
+        public void SaveFlowGuardianPreferences(FlowGuardianPreferences preferences) => SaveEncryptedSelfSanitized(FlowGuardianFileName, preferences, s => s.Clone(), s => s.Sanitize());
 
-        public void SaveGentleSensePreferences(GentleSensePreferences preferences)
-        {
-            GentleSensePreferences safe = preferences != null ? preferences.Clone() : new GentleSensePreferences();
-            safe.Sanitize();
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(GentleSenseFileName, safe);
-            }
-        }
+        public SleepSanctuaryPreferences LoadSleepSanctuaryPreferences() => LoadEncryptedSelfSanitized<SleepSanctuaryPreferences>(SleepSanctuaryFileName, s => s.Sanitize());
+        public void SaveSleepSanctuaryPreferences(SleepSanctuaryPreferences preferences) => SaveEncryptedSelfSanitized(SleepSanctuaryFileName, preferences, s => s.Clone(), s => s.Sanitize());
 
-        public FlowGuardianPreferences LoadFlowGuardianPreferences()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(FlowGuardianFileName, out FlowGuardianPreferences loaded) && loaded != null)
-                {
-                    loaded.Sanitize();
-                    return loaded;
-                }
+        public SingingV2Preferences LoadSingingV2Preferences() => LoadEncryptedSelfSanitized<SingingV2Preferences>(SingingV2PrefsFileName, s => s.Sanitize());
+        public void SaveSingingV2Preferences(SingingV2Preferences preferences) => SaveEncryptedSelfSanitized(SingingV2PrefsFileName, preferences, s => s.Clone(), s => s.Sanitize());
 
-                var fresh = new FlowGuardianPreferences();
-                fresh.Sanitize();
-                return fresh;
-            }
-        }
+        public RealityLockPreferences LoadRealityLockPreferences() => LoadEncryptedSelfSanitized<RealityLockPreferences>(RealityLockPrefsFileName, s => s.Sanitize());
+        public void SaveRealityLockPreferences(RealityLockPreferences preferences) => SaveEncryptedSelfSanitized(RealityLockPrefsFileName, preferences, s => s.Clone(), s => s.Sanitize());
 
-        public void SaveFlowGuardianPreferences(FlowGuardianPreferences preferences)
-        {
-            FlowGuardianPreferences safe = preferences != null ? preferences.Clone() : new FlowGuardianPreferences();
-            safe.Sanitize();
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(FlowGuardianFileName, safe);
-            }
-        }
-
-        public SleepSanctuaryPreferences LoadSleepSanctuaryPreferences()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(SleepSanctuaryFileName, out SleepSanctuaryPreferences loaded) && loaded != null)
-                {
-                    loaded.Sanitize();
-                    return loaded;
-                }
-
-                var fresh = new SleepSanctuaryPreferences();
-                fresh.Sanitize();
-                return fresh;
-            }
-        }
-
-        public void SaveSleepSanctuaryPreferences(SleepSanctuaryPreferences preferences)
-        {
-            SleepSanctuaryPreferences safe = preferences != null ? preferences.Clone() : new SleepSanctuaryPreferences();
-            safe.Sanitize();
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(SleepSanctuaryFileName, safe);
-            }
-        }
-
-        public SingingV2Preferences LoadSingingV2Preferences()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(SingingV2PrefsFileName, out SingingV2Preferences loaded) && loaded != null)
-                {
-                    loaded.Sanitize();
-                    return loaded;
-                }
-
-                var fresh = new SingingV2Preferences();
-                fresh.Sanitize();
-                return fresh;
-            }
-        }
-
-        public void SaveSingingV2Preferences(SingingV2Preferences preferences)
-        {
-            SingingV2Preferences safe = preferences != null ? preferences.Clone() : new SingingV2Preferences();
-            safe.Sanitize();
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(SingingV2PrefsFileName, safe);
-            }
-        }
-
-        public RealityLockPreferences LoadRealityLockPreferences()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(RealityLockPrefsFileName, out RealityLockPreferences loaded) && loaded != null)
-                {
-                    loaded.Sanitize();
-                    return loaded;
-                }
-
-                var fresh = new RealityLockPreferences();
-                fresh.Sanitize();
-                return fresh;
-            }
-        }
-
-        public void SaveRealityLockPreferences(RealityLockPreferences preferences)
-        {
-            RealityLockPreferences safe = preferences != null ? preferences.Clone() : new RealityLockPreferences();
-            safe.Sanitize();
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(RealityLockPrefsFileName, safe);
-            }
-        }
-
-        public BilingualTheaterStateDto LoadBilingualTheaterState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(BilingualTheaterStateFileName, out BilingualTheaterStateDto loaded) && loaded != null)
-                {
-                    loaded.Sanitize();
-                    return loaded;
-                }
-
-                var fresh = new BilingualTheaterStateDto();
-                fresh.Sanitize();
-                return fresh;
-            }
-        }
-
-        public void SaveBilingualTheaterState(BilingualTheaterStateDto state)
-        {
-            BilingualTheaterStateDto safe = state != null ? state.Clone() : new BilingualTheaterStateDto();
-            safe.Sanitize();
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(BilingualTheaterStateFileName, safe);
-            }
-        }
+        public BilingualTheaterStateDto LoadBilingualTheaterState() => LoadEncryptedSelfSanitized<BilingualTheaterStateDto>(BilingualTheaterStateFileName, s => s.Sanitize());
+        public void SaveBilingualTheaterState(BilingualTheaterStateDto state) => SaveEncryptedSelfSanitized(BilingualTheaterStateFileName, state, s => s.Clone(), s => s.Sanitize());
 
         public static bool IsValidPhotoDiaryEntryId(string entryId)
         {
@@ -1235,29 +1024,16 @@ namespace JoyfulPascal.Desktop.Storage
 
         public IReadOnlyList<PhotoDiaryEntrySummaryDto> LoadPhotoDiaryEntries()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(PhotoDiaryFileName, out PhotoDiaryStoreDto store) && store != null)
-                {
-                    return CompanionBackupSerializer.SanitizePhotoDiaryEntries(store.entries);
-                }
-
-                return new List<PhotoDiaryEntrySummaryDto>();
-            }
+            PhotoDiaryStoreDto store = LoadEncryptedSanitized(PhotoDiaryFileName, null, () => new PhotoDiaryStoreDto());
+            return CompanionBackupSerializer.SanitizePhotoDiaryEntries(store.entries);
         }
 
         public void SavePhotoDiaryEntries(IEnumerable<PhotoDiaryEntrySummaryDto> entries)
         {
-            var store = new PhotoDiaryStoreDto
-            {
-                version = 1,
-                entries = CompanionBackupSerializer.SanitizePhotoDiaryEntries(entries)
-            };
-
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(PhotoDiaryFileName, store);
-            }
+            SaveEncryptedSanitized(
+                PhotoDiaryFileName,
+                new PhotoDiaryStoreDto { version = 1, entries = CompanionBackupSerializer.SanitizePhotoDiaryEntries(entries) },
+                null);
         }
 
         public async Task<bool> SavePhotoDiaryBlobsAsync(
@@ -1354,165 +1130,45 @@ namespace JoyfulPascal.Desktop.Storage
 
         public ModPackStoreDto LoadModPackStore()
         {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(ModPacksFileName, out ModPackStoreDto store) && store != null)
+            return LoadEncryptedSanitized(
+                ModPacksFileName,
+                store => new ModPackStoreDto
                 {
-                    return new ModPackStoreDto
-                    {
-                        version = Math.Max(1, store.version),
-                        packs = CompanionBackupSerializer.SanitizeModPacks(store.packs)
-                    };
-                }
-
-                return new ModPackStoreDto();
-            }
+                    version = Math.Max(1, store.version),
+                    packs = CompanionBackupSerializer.SanitizeModPacks(store.packs)
+                },
+                () => new ModPackStoreDto());
         }
 
         public void SaveModPackStore(ModPackStoreDto store)
         {
-            var safe = new ModPackStoreDto
-            {
-                version = store != null ? Math.Max(1, store.version) : 1,
-                packs = CompanionBackupSerializer.SanitizeModPacks(store?.packs)
-            };
-
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(ModPacksFileName, safe);
-            }
-        }
-
-        public CompanionBondStateDto LoadCompanionBondState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(CompanionBondStateFileName, out CompanionBondStateDto loaded) && loaded != null)
+            SaveEncryptedSanitized(
+                ModPacksFileName,
+                store,
+                s => new ModPackStoreDto
                 {
-                    return CompanionBackupSerializer.SanitizeCompanionBondState(loaded);
-                }
-
-                return CompanionBondStateDto.CreateDefault();
-            }
+                    version = s != null ? Math.Max(1, s.version) : 1,
+                    packs = CompanionBackupSerializer.SanitizeModPacks(s?.packs)
+                });
         }
 
-        public void SaveCompanionBondState(CompanionBondStateDto state)
-        {
-            CompanionBondStateDto safe = CompanionBackupSerializer.SanitizeCompanionBondState(state);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(CompanionBondStateFileName, safe);
-            }
-        }
+        public CompanionBondStateDto LoadCompanionBondState() => LoadEncryptedSanitized(CompanionBondStateFileName, CompanionBackupSerializer.SanitizeCompanionBondState, CompanionBondStateDto.CreateDefault);
+        public void SaveCompanionBondState(CompanionBondStateDto state) => SaveEncryptedSanitized(CompanionBondStateFileName, state, CompanionBackupSerializer.SanitizeCompanionBondState);
 
-        public PhotoWallStateDto LoadPhotoWallState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizePhotoWallState(loaded);
-                }
+        public PhotoWallStateDto LoadPhotoWallState() => LoadEncryptedSanitized(PhotoWallStateFileName, CompanionBackupSerializer.SanitizePhotoWallState, PhotoWallStateDto.CreateDefault);
+        public void SavePhotoWallState(PhotoWallStateDto state) => SaveEncryptedSanitized(PhotoWallStateFileName, state, CompanionBackupSerializer.SanitizePhotoWallState);
 
-                return PhotoWallStateDto.CreateDefault();
-            }
-        }
+        public WardrobeStudioStateDto LoadWardrobeStudioState() => LoadEncryptedSanitized(WardrobeStudioStateFileName, CompanionBackupSerializer.SanitizeWardrobeStudioState, WardrobeStudioStateDto.CreateDefault);
+        public void SaveWardrobeStudioState(WardrobeStudioStateDto state) => SaveEncryptedSanitized(WardrobeStudioStateFileName, state, CompanionBackupSerializer.SanitizeWardrobeStudioState);
 
-        public void SavePhotoWallState(PhotoWallStateDto state)
-        {
-            PhotoWallStateDto safe = CompanionBackupSerializer.SanitizePhotoWallState(state);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(PhotoWallStateFileName, safe);
-            }
-        }
+        public SocraticDebateStateDto LoadSocraticDebateState() => LoadEncryptedSanitized(SocraticDebateStateFileName, CompanionBackupSerializer.SanitizeSocraticDebateState, SocraticDebateStateDto.CreateDefault);
+        public void SaveSocraticDebateState(SocraticDebateStateDto state) => SaveEncryptedSanitized(SocraticDebateStateFileName, state, CompanionBackupSerializer.SanitizeSocraticDebateState);
 
-        public WardrobeStudioStateDto LoadWardrobeStudioState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(WardrobeStudioStateFileName, out WardrobeStudioStateDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeWardrobeStudioState(loaded);
-                }
+        public ScrapbookStateDto LoadScrapbookState() => LoadEncryptedSanitized(ScrapbookStateFileName, CompanionBackupSerializer.SanitizeScrapbookState, ScrapbookStateDto.CreateDefault);
+        public void SaveScrapbookState(ScrapbookStateDto state) => SaveEncryptedSanitized(ScrapbookStateFileName, state, CompanionBackupSerializer.SanitizeScrapbookState);
 
-                return WardrobeStudioStateDto.CreateDefault();
-            }
-        }
-
-        public void SaveWardrobeStudioState(WardrobeStudioStateDto state)
-        {
-            WardrobeStudioStateDto safe = CompanionBackupSerializer.SanitizeWardrobeStudioState(state);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(WardrobeStudioStateFileName, safe);
-            }
-        }
-
-        public SocraticDebateStateDto LoadSocraticDebateState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(SocraticDebateStateFileName, out SocraticDebateStateDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeSocraticDebateState(loaded);
-                }
-
-                return SocraticDebateStateDto.CreateDefault();
-            }
-        }
-
-        public void SaveSocraticDebateState(SocraticDebateStateDto state)
-        {
-            SocraticDebateStateDto safe = CompanionBackupSerializer.SanitizeSocraticDebateState(state);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(SocraticDebateStateFileName, safe);
-            }
-        }
-
-        public ScrapbookStateDto LoadScrapbookState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(ScrapbookStateFileName, out ScrapbookStateDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeScrapbookState(loaded);
-                }
-
-                return ScrapbookStateDto.CreateDefault();
-            }
-        }
-
-        public void SaveScrapbookState(ScrapbookStateDto state)
-        {
-            ScrapbookStateDto safe = CompanionBackupSerializer.SanitizeScrapbookState(state);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(ScrapbookStateFileName, safe);
-            }
-        }
-
-        public ChoreographyCoachStateDto LoadChoreographyCoachState()
-        {
-            lock (_gate)
-            {
-                if (TryReadEncryptedJson(ChoreographyCoachStateFileName, out ChoreographyCoachStateDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeChoreographyCoachState(loaded);
-                }
-                return ChoreographyCoachStateDto.CreateDefault();
-            }
-        }
-
-        public void SaveChoreographyCoachState(ChoreographyCoachStateDto state)
-        {
-            ChoreographyCoachStateDto safe = CompanionBackupSerializer.SanitizeChoreographyCoachState(state);
-            lock (_gate)
-            {
-                WriteEncryptedJsonAtomic(ChoreographyCoachStateFileName, safe);
-            }
-        }
+        public ChoreographyCoachStateDto LoadChoreographyCoachState() => LoadEncryptedSanitized(ChoreographyCoachStateFileName, CompanionBackupSerializer.SanitizeChoreographyCoachState, ChoreographyCoachStateDto.CreateDefault);
+        public void SaveChoreographyCoachState(ChoreographyCoachStateDto state) => SaveEncryptedSanitized(ChoreographyCoachStateFileName, state, CompanionBackupSerializer.SanitizeChoreographyCoachState);
 
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
@@ -1820,9 +1476,10 @@ namespace JoyfulPascal.Desktop.Storage
                     : null;
 
                 // Non-destructively merge reminders (up to 2,000 local) & quick notes (up to 5,000 local) with LWW + tombstones
-                TasksAndRemindersStateDto existingTasks = TryReadEncryptedJson(TasksAndRemindersFileName, out TasksAndRemindersStateDto loadedTasks) && loadedTasks != null
-                    ? CompanionBackupSerializer.SanitizeTasksAndReminders(loadedTasks, CompanionBackupSerializer.MaxLocalReminders)
-                    : new TasksAndRemindersStateDto();
+                TasksAndRemindersStateDto existingTasks = LoadEncryptedSanitizedUnlocked(
+                    TasksAndRemindersFileName,
+                    loaded => CompanionBackupSerializer.SanitizeTasksAndReminders(loaded, CompanionBackupSerializer.MaxLocalReminders),
+                    () => new TasksAndRemindersStateDto());
                 mergedTasks = new TasksAndRemindersStateDto
                 {
                     todos = safe.todos,
@@ -1839,9 +1496,8 @@ namespace JoyfulPascal.Desktop.Storage
                     CompanionBackupSerializer.MaxLocalQuickNotes);
 
                 // F-09: Non-destructively merge StoryArcProgress across backups & LAN sync
-                List<StoryArcProgressDto> existingArcs = TryReadEncryptedJson(StoryArcsFileName, out StoryArcStoreDto loadedArcs) && loadedArcs != null
-                    ? CompanionBackupSerializer.SanitizeStoryArcProgress(loadedArcs.arcs)
-                    : new List<StoryArcProgressDto>();
+                List<StoryArcProgressDto> existingArcs = CompanionBackupSerializer.SanitizeStoryArcProgress(
+                    LoadEncryptedSanitizedUnlocked(StoryArcsFileName, null, () => new StoryArcStoreDto()).arcs);
                 List<StoryArcProgressDto> mergedStoryArcs = LanSyncMergeEngine.MergeStoryArcs(existingArcs, safe.storyArcs);
 
                 if (safe.characterRoster != null)
@@ -1850,9 +1506,10 @@ namespace JoyfulPascal.Desktop.Storage
                 }
 
                 // Resolve PhotoWall + Scrapbook redactions + DesktopSettings desk slots ONCE before staging (no double writes!)
-                PhotoWallStateDto existingPhotoWall = TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto loadedPhotoWall) && loadedPhotoWall != null
-                    ? CompanionBackupSerializer.SanitizePhotoWallState(loadedPhotoWall)
-                    : null;
+                PhotoWallStateDto existingPhotoWall = LoadEncryptedSanitizedUnlocked<PhotoWallStateDto>(
+                    PhotoWallStateFileName,
+                    CompanionBackupSerializer.SanitizePhotoWallState,
+                    () => null);
                 bool writePhotoWall = false;
                 if (safe.photoWallState != null)
                 {
@@ -1864,25 +1521,28 @@ namespace JoyfulPascal.Desktop.Storage
 
                 if (safe.wardrobeStudioState != null)
                 {
-                    WardrobeStudioStateDto existingWardrobe = TryReadEncryptedJson(WardrobeStudioStateFileName, out WardrobeStudioStateDto loadedWardrobe) && loadedWardrobe != null
-                        ? CompanionBackupSerializer.SanitizeWardrobeStudioState(loadedWardrobe)
-                        : WardrobeStudioStateDto.CreateDefault();
+                    WardrobeStudioStateDto existingWardrobe = LoadEncryptedSanitizedUnlocked(
+                        WardrobeStudioStateFileName,
+                        CompanionBackupSerializer.SanitizeWardrobeStudioState,
+                        WardrobeStudioStateDto.CreateDefault);
                     mergedWardrobeStudio = LanSyncMergeEngine.MergeWardrobeStudioStates(existingWardrobe, safe.wardrobeStudioState);
                 }
 
                 if (safe.socraticDebateState != null)
                 {
-                    SocraticDebateStateDto existingDebate = TryReadEncryptedJson(SocraticDebateStateFileName, out SocraticDebateStateDto loadedDebate) && loadedDebate != null
-                        ? CompanionBackupSerializer.SanitizeSocraticDebateState(loadedDebate)
-                        : SocraticDebateStateDto.CreateDefault();
+                    SocraticDebateStateDto existingDebate = LoadEncryptedSanitizedUnlocked(
+                        SocraticDebateStateFileName,
+                        CompanionBackupSerializer.SanitizeSocraticDebateState,
+                        SocraticDebateStateDto.CreateDefault);
                     mergedSocraticDebate = LanSyncMergeEngine.MergeSocraticDebateStates(existingDebate, safe.socraticDebateState);
                 }
 
                 if (safe.scrapbookState != null)
                 {
-                    ScrapbookStateDto existingScrapbook = TryReadEncryptedJson(ScrapbookStateFileName, out ScrapbookStateDto loadedScrapbook) && loadedScrapbook != null
-                        ? CompanionBackupSerializer.SanitizeScrapbookState(loadedScrapbook)
-                        : ScrapbookStateDto.CreateDefault();
+                    ScrapbookStateDto existingScrapbook = LoadEncryptedSanitizedUnlocked(
+                        ScrapbookStateFileName,
+                        CompanionBackupSerializer.SanitizeScrapbookState,
+                        ScrapbookStateDto.CreateDefault);
                     mergedScrapbook = LanSyncMergeEngine.MergeScrapbookStates(existingScrapbook, safe.scrapbookState);
 
                     PhotoWallStateDto wallToReconcile = mergedPhotoWall ?? existingPhotoWall;
@@ -1901,9 +1561,10 @@ namespace JoyfulPascal.Desktop.Storage
 
                 if (safe.choreographyCoachState != null)
                 {
-                    ChoreographyCoachStateDto existingCoach = TryReadEncryptedJson(ChoreographyCoachStateFileName, out ChoreographyCoachStateDto loadedCoach) && loadedCoach != null
-                        ? CompanionBackupSerializer.SanitizeChoreographyCoachState(loadedCoach)
-                        : ChoreographyCoachStateDto.CreateDefault();
+                    ChoreographyCoachStateDto existingCoach = LoadEncryptedSanitizedUnlocked(
+                        ChoreographyCoachStateFileName,
+                        CompanionBackupSerializer.SanitizeChoreographyCoachState,
+                        ChoreographyCoachStateDto.CreateDefault);
                     mergedChoreographyCoach = LanSyncMergeEngine.MergeChoreographyCoachStates(existingCoach, safe.choreographyCoachState);
                 }
 
@@ -2277,60 +1938,12 @@ namespace JoyfulPascal.Desktop.Storage
 
         private void SpillChatMessagesToArchiveInternal(IEnumerable<ChatMessageDto> evicted)
         {
-            if (evicted == null) return;
-            var byMonth = new Dictionary<string, List<ChatMessageDto>>(StringComparer.Ordinal);
-            foreach (ChatMessageDto raw in evicted)
+            List<(string TargetPath, ChatHistoryStoreDto Payload)> shards = PrepareChatArchiveShardsInternal(evicted);
+            for (int i = 0; i < shards.Count; i++)
             {
-                if (raw == null || string.IsNullOrWhiteSpace(raw.text)) continue;
-                string monthKey = GetArchiveMonthKey(raw.timestampMs);
-                if (!byMonth.TryGetValue(monthKey, out List<ChatMessageDto> bucket))
-                {
-                    bucket = new List<ChatMessageDto>();
-                    byMonth[monthKey] = bucket;
-                }
-                bucket.Add(raw);
-            }
-
-            if (byMonth.Count == 0) return;
-
-            foreach (var kvp in byMonth)
-            {
-                if (!TryResolveChatArchiveShardPath(kvp.Key, out string shardPath)) continue;
-                var byId = new Dictionary<string, ChatMessageDto>(StringComparer.Ordinal);
-
-                if (TryReadEncryptedJsonAtPath(shardPath, out ChatHistoryStoreDto existingShard) && existingShard?.messages != null)
-                {
-                    List<ChatMessageDto> existingSafe = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(existingShard.messages);
-                    for (int i = 0; i < existingSafe.Count; i++)
-                    {
-                        byId[existingSafe[i].id] = existingSafe[i];
-                    }
-                }
-
-                List<ChatMessageDto> incomingSafe = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(kvp.Value);
-                for (int i = 0; i < incomingSafe.Count; i++)
-                {
-                    ChatMessageDto m = incomingSafe[i];
-                    if (!byId.TryGetValue(m.id, out ChatMessageDto existing) || m.timestampMs >= existing.timestampMs)
-                    {
-                        byId[m.id] = m;
-                    }
-                }
-
-                var merged = new List<ChatMessageDto>(byId.Values);
-                merged.Sort((a, b) =>
-                {
-                    int tsCmp = a.timestampMs.CompareTo(b.timestampMs);
-                    return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
-                });
-
-                string archiveDir = Path.GetDirectoryName(shardPath);
+                string archiveDir = Path.GetDirectoryName(shards[i].TargetPath);
                 if (!string.IsNullOrEmpty(archiveDir)) Directory.CreateDirectory(archiveDir);
-                WriteEncryptedJsonAtomicAtPath(shardPath, new ChatHistoryStoreDto
-                {
-                    hasSeeded = true,
-                    messages = merged
-                });
+                WriteEncryptedJsonAtomicAtPath(shards[i].TargetPath, shards[i].Payload);
             }
         }
 
@@ -2373,53 +1986,11 @@ namespace JoyfulPascal.Desktop.Storage
 
         private void MergeFocusBucketsIntoArchiveInternal(IEnumerable<DailyFocusBucketDto> incoming)
         {
-            if (incoming == null) return;
-            var byDate = new Dictionary<string, DailyFocusBucketDto>(StringComparer.Ordinal);
-
-            void Fold(IEnumerable<DailyFocusBucketDto> source)
+            DailyFocusArchiveStoreDto merged = PrepareMergedFocusArchiveInternal(incoming);
+            if (merged != null)
             {
-                if (source == null) return;
-                foreach (DailyFocusBucketDto b in source)
-                {
-                    if (b == null || string.IsNullOrWhiteSpace(b.dateIso)) continue;
-                    string iso = b.dateIso.Trim();
-                    if (iso.Length != 10 || !DateTime.TryParseExact(iso, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-                    {
-                        continue;
-                    }
-                    int mins = Math.Clamp(b.focusMinutes, 0, 1440);
-                    int sess = Math.Clamp(b.sessions, 0, 200);
-                    if (byDate.TryGetValue(iso, out DailyFocusBucketDto existing))
-                    {
-                        existing.focusMinutes = Math.Max(existing.focusMinutes, mins);
-                        existing.sessions = Math.Max(existing.sessions, sess);
-                    }
-                    else
-                    {
-                        byDate[iso] = new DailyFocusBucketDto
-                        {
-                            dateIso = iso,
-                            focusMinutes = mins,
-                            sessions = sess
-                        };
-                    }
-                }
+                WriteEncryptedJsonAtomic(FocusArchiveFileName, merged);
             }
-
-            if (TryReadEncryptedJson(FocusArchiveFileName, out DailyFocusArchiveStoreDto archive) && archive?.buckets != null)
-            {
-                Fold(archive.buckets);
-            }
-            Fold(incoming);
-
-            if (byDate.Count == 0) return;
-            var sorted = new List<DailyFocusBucketDto>(byDate.Values);
-            sorted.Sort((a, b) => string.CompareOrdinal(a.dateIso, b.dateIso));
-            WriteEncryptedJsonAtomic(FocusArchiveFileName, new DailyFocusArchiveStoreDto
-            {
-                version = 1,
-                buckets = sorted
-            });
         }
 
         private List<ChatMessageDto> CreateDefaultWelcomeHistory()
@@ -2448,45 +2019,56 @@ namespace JoyfulPascal.Desktop.Storage
             };
         }
 
-        public DeskWindow3DPreferences LoadDeskWindow3DPreferences()
+        public DeskWindow3DPreferences LoadDeskWindow3DPreferences() => LoadEncryptedSanitized(DeskWindow3DPrefsFileName, DeskWindow3DPreferences.Sanitize, () => new DeskWindow3DPreferences());
+        public void SaveDeskWindow3DPreferences(DeskWindow3DPreferences prefs) => SaveEncryptedSanitized(DeskWindow3DPrefsFileName, prefs, DeskWindow3DPreferences.Sanitize);
+
+        public QuietPulsePreferences LoadQuietPulsePreferences() => LoadEncryptedSanitized(QuietPulsePrefsFileName, QuietPulsePreferences.Sanitize, () => new QuietPulsePreferences());
+        public void SaveQuietPulsePreferences(QuietPulsePreferences prefs) => SaveEncryptedSanitized(QuietPulsePrefsFileName, prefs, QuietPulsePreferences.Sanitize);
+
+        private T LoadEncryptedSanitizedUnlocked<T>(string fileName, Func<T, T> sanitize, Func<T> createDefault) where T : class
+        {
+            if (TryReadEncryptedJson(fileName, out T loaded) && loaded != null)
+            {
+                return sanitize != null ? sanitize(loaded) : loaded;
+            }
+            return createDefault();
+        }
+
+        private T LoadEncryptedSanitized<T>(string fileName, Func<T, T> sanitize, Func<T> createDefault) where T : class
         {
             lock (_gate)
             {
-                if (TryReadEncryptedJson(DeskWindow3DPrefsFileName, out DeskWindow3DPreferences loaded) && loaded != null)
-                {
-                    return DeskWindow3DPreferences.Sanitize(loaded);
-                }
-                return new DeskWindow3DPreferences();
+                return LoadEncryptedSanitizedUnlocked(fileName, sanitize, createDefault);
             }
         }
 
-        public void SaveDeskWindow3DPreferences(DeskWindow3DPreferences prefs)
+        private T LoadEncryptedSelfSanitized<T>(string fileName, Action<T> sanitizeInPlace) where T : class, new()
         {
-            DeskWindow3DPreferences safe = DeskWindow3DPreferences.Sanitize(prefs);
             lock (_gate)
             {
-                WriteEncryptedJsonAtomic(DeskWindow3DPrefsFileName, safe);
+                T item = TryReadEncryptedJson(fileName, out T loaded) && loaded != null ? loaded : new T();
+                sanitizeInPlace(item);
+                return item;
             }
         }
 
-        public QuietPulsePreferences LoadQuietPulsePreferences()
+        private T SaveEncryptedSanitized<T>(string fileName, T input, Func<T, T> sanitize) where T : class
         {
+            T safe = sanitize != null ? sanitize(input) : input;
             lock (_gate)
             {
-                if (TryReadEncryptedJson(QuietPulsePrefsFileName, out QuietPulsePreferences loaded) && loaded != null)
-                {
-                    return QuietPulsePreferences.Sanitize(loaded);
-                }
-                return new QuietPulsePreferences();
+                WriteEncryptedJsonAtomic(fileName, safe);
             }
+            return safe;
         }
 
-        public void SaveQuietPulsePreferences(QuietPulsePreferences prefs)
+        private void SaveEncryptedSelfSanitized<T>(string fileName, T input, Func<T, T> clone, Action<T> sanitizeInPlace) where T : class, new()
         {
-            QuietPulsePreferences safe = QuietPulsePreferences.Sanitize(prefs);
+            T safe = input != null ? clone(input) : new T();
+            sanitizeInPlace(safe);
             lock (_gate)
             {
-                WriteEncryptedJsonAtomic(QuietPulsePrefsFileName, safe);
+                WriteEncryptedJsonAtomic(fileName, safe);
             }
         }
 
@@ -2546,15 +2128,14 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
-        private List<(string TargetPath, ChatHistoryStoreDto Payload)> PrepareChatArchiveShardsInternal(List<ChatMessageDto> evicted)
+        private List<(string TargetPath, ChatHistoryStoreDto Payload)> PrepareChatArchiveShardsInternal(IEnumerable<ChatMessageDto> evicted)
         {
             var result = new List<(string TargetPath, ChatHistoryStoreDto Payload)>();
-            if (evicted == null || evicted.Count == 0) return result;
+            if (evicted == null) return result;
 
             var byMonth = new Dictionary<string, List<ChatMessageDto>>(StringComparer.Ordinal);
-            for (int i = 0; i < evicted.Count; i++)
+            foreach (ChatMessageDto m in evicted)
             {
-                ChatMessageDto m = evicted[i];
                 if (m == null || string.IsNullOrWhiteSpace(m.text)) continue;
                 string monthKey = GetArchiveMonthKey(m.timestampMs);
                 if (!byMonth.TryGetValue(monthKey, out List<ChatMessageDto> bucket))
@@ -2688,30 +2269,12 @@ namespace JoyfulPascal.Desktop.Storage
                     for (int i = 0; i < staged.Count; i++)
                     {
                         var item = staged[i];
-                        if (File.Exists(item.TargetPath))
-                        {
-                            const int maxAttempts = 5;
-                            for (int attempt = 1; ; attempt++)
-                            {
-                                try
-                                {
-                                    File.Replace(item.TempPath, item.TargetPath, item.BackupPath, ignoreMetadataErrors: true);
-                                    break;
-                                }
-                                catch (IOException) when (attempt < maxAttempts)
-                                {
-                                    Thread.Sleep(5 * attempt);
-                                }
-                                catch (UnauthorizedAccessException) when (attempt < maxAttempts)
-                                {
-                                    Thread.Sleep(5 * attempt);
-                                }
-                            }
-                        }
-                        else
-                        {
-                            File.Move(item.TempPath, item.TargetPath);
-                        }
+                        AtomicFileHelper.ReplaceOrMoveAtomic(
+                            item.TempPath,
+                            item.TargetPath,
+                            backupPath: item.BackupPath,
+                            maxAttempts: 5,
+                            retryBaseDelayMs: 5);
                         swappedCount = i + 1;
                     }
                 }
@@ -2799,47 +2362,12 @@ namespace JoyfulPascal.Desktop.Storage
 
         private static void WriteBytesAtomic(string targetPath, byte[] bytes)
         {
-            string tempPath = $"{targetPath}.tmp.{Guid.NewGuid():N}";
-            try
-            {
-                using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-                {
-                    fs.Write(bytes, 0, bytes.Length);
-                    fs.Flush(flushToDisk: true);
-                }
-
-                if (File.Exists(targetPath))
-                {
-                    const int maxAttempts = 5;
-                    for (int attempt = 1; ; attempt++)
-                    {
-                        try
-                        {
-                            File.Replace(tempPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-                            break;
-                        }
-                        catch (IOException) when (attempt < maxAttempts)
-                        {
-                            Thread.Sleep(5 * attempt);
-                        }
-                        catch (UnauthorizedAccessException) when (attempt < maxAttempts)
-                        {
-                            Thread.Sleep(5 * attempt);
-                        }
-                    }
-                }
-                else
-                {
-                    File.Move(tempPath, targetPath);
-                }
-            }
-            finally
-            {
-                if (File.Exists(tempPath))
-                {
-                    SafeExecution.TryBestEffort(() => File.Delete(tempPath));
-                }
-            }
+            AtomicFileHelper.WriteAllBytesAtomic(
+                targetPath,
+                bytes,
+                writeThrough: true,
+                maxReplaceAttempts: 5,
+                retryBaseDelayMs: 5);
         }
 
         private void QuarantineCorruptFile(string filePath, string reason)

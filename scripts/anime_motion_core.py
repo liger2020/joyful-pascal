@@ -25,6 +25,7 @@ _CORE_DIR = Path(__file__).resolve().parent
 if str(_CORE_DIR) not in sys.path:
     sys.path.insert(0, str(_CORE_DIR))
 import desk_constants as dc  # noqa: E402
+from io_utils import clear_scene as _io_clear_scene  # noqa: E402
 
 try:
     import addon_utils
@@ -1954,20 +1955,14 @@ def _sync_view_layer(arm=None) -> None:
 def clear_scene() -> None:
     if not HAS_BLENDER:
         return
-    addon_utils.enable("bl_ext.blender_org.vrm", default_set=True)
-    for o in list(bpy.data.objects):
-        bpy.data.objects.remove(o, do_unlink=True)
-    for m in list(bpy.data.meshes):
-        if m.users == 0:
-            bpy.data.meshes.remove(m)
-    for mat in list(bpy.data.materials):
-        if mat.users == 0:
-            bpy.data.materials.remove(mat)
-    for arm in list(bpy.data.armatures):
-        if arm.users == 0:
-            bpy.data.armatures.remove(arm)
-    for act in list(bpy.data.actions):
-        bpy.data.actions.remove(act)
+    _io_clear_scene(
+        enable_vrm_addon=True,
+        remove_unused_only=True,
+        include_lights=False,
+        include_images=False,
+        include_armatures=True,
+        include_actions=True,
+    )
 
 
 def seg_time(

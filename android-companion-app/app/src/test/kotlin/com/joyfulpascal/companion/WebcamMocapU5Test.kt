@@ -22,7 +22,7 @@ import org.junit.Test
 
 /**
  * Round 2 (#2 / U5) Android unit tests covering:
- * - Golden vectors contract parity (47 bones, 52 ARKit, 61 bridge methods)
+ * - Golden vectors contract parity (47 bones, 52 ARKit, 60 bridge methods)
  * - RAM-only GestureMirrorAnalyzer.analyzeLivePracticeMirrorFrame + reset wipe
  * - OnDeviceGestureMirrorController default-OFF, AR Desk mutual exclusion, severe thermal auto-pause,
  *   and synchronous ON_PAUSE teardown for Live Practice Mirror mode
@@ -106,7 +106,7 @@ class WebcamMocapU5Test {
     assertEquals(17, root["bodyBones17"]!!.jsonArray.size)
     assertEquals(30, root["fingerBones30"]!!.jsonArray.size)
     assertEquals(52, root["canonicalArkit52"]!!.jsonArray.size)
-    assertEquals(61, root["expectedTotalBridgeMethods"]!!.jsonPrimitive.content.toInt())
+    assertEquals(60, root["expectedTotalBridgeMethods"]!!.jsonPrimitive.content.toInt())
     assertEquals(MiyukiBridgeScriptBuilder.MAX_LIVE_POSE_JSON_CHARS, 16_384)
   }
 

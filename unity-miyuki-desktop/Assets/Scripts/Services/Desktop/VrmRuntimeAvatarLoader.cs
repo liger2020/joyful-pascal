@@ -300,7 +300,7 @@ namespace JoyfulPascal.Desktop.Desktop
             string destVrmPath = Path.Combine(_wardrobeSlotsDirectory, vrmFileName);
             string destThumbPath = Path.Combine(_wardrobeSlotsDirectory, thumbFileName);
 
-            File.WriteAllBytes(destVrmPath, validatedBytes);
+            AtomicFileHelper.WriteAllBytesAtomic(destVrmPath, validatedBytes, writeThrough: false);
             StudioUrpSidecarIngestUtility.CopySidecarAlongsideVrm(sourceFilePath, destVrmPath);
             WriteSlotThumbnailFile(destVrmPath, destThumbPath);
 
@@ -467,14 +467,14 @@ namespace JoyfulPascal.Desktop.Desktop
             var dto = new WardrobeSlotsIndexDto { slots = new List<WardrobeSlotEntry>(_wardrobeSlots) };
             string json = JsonUtility.ToJson(dto, prettyPrint: true);
             string indexPath = Path.Combine(_wardrobeSlotsDirectory, WardrobeIndexFileName);
-            File.WriteAllText(indexPath, json);
+            AtomicFileHelper.WriteAllTextAtomic(indexPath, json, AtomicFileHelper.Utf8NoBom);
         }
 
         private static void WriteSlotThumbnailFile(string vrmPath, string destThumbPath)
         {
             if (TryExtractVrmThumbnailPng(vrmPath, out byte[] embeddedPng) && embeddedPng != null && embeddedPng.Length > 16)
             {
-                File.WriteAllBytes(destThumbPath, embeddedPng);
+                AtomicFileHelper.WriteAllBytesAtomic(destThumbPath, embeddedPng, writeThrough: false);
                 return;
             }
 
@@ -496,7 +496,7 @@ namespace JoyfulPascal.Desktop.Desktop
                 }
             }
             tex.Apply();
-            File.WriteAllBytes(destThumbPath, ImageConversion.EncodeToPNG(tex));
+            AtomicFileHelper.WriteAllBytesAtomic(destThumbPath, ImageConversion.EncodeToPNG(tex), writeThrough: false);
             UnityEngine.Object.DestroyImmediate(tex);
         }
 
@@ -809,28 +809,13 @@ namespace JoyfulPascal.Desktop.Desktop
 
         private static string CommitStagingToCache(string stagingPath, string destPath)
         {
-            if (File.Exists(destPath))
-            {
-                File.Replace(stagingPath, destPath, destinationBackupFileName: null);
-            }
-            else
-            {
-                File.Move(stagingPath, destPath);
-            }
+            AtomicFileHelper.ReplaceOrMoveAtomic(stagingPath, destPath);
             return destPath;
         }
 
         private static void TryDeleteFile(string path)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
-            try
-            {
-                File.Delete(path);
-            }
-            catch (IOException)
-            {
-                // Ignore best-effort temp cleanup error
-            }
+            AtomicFileHelper.TryDeleteTempFile(path, nameof(VrmRuntimeAvatarLoader));
         }
 
         private void ConfigureLoadedRig(GameObject newRoot, Vrm10Instance loadedVrm)

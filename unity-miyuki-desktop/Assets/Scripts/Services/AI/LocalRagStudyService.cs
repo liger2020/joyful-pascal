@@ -141,7 +141,7 @@ namespace JoyfulPascal.Desktop.AI
             string normalizedText = NormalizeDocumentText(rawText);
             if (normalizedText.Length == 0) { error = "Document contains no indexable text."; return null; }
 
-            string contentHash = ComputeSha256Hex(normalizedText);
+            string contentHash = AtomicFileHelper.ComputeSha256Hex(normalizedText);
             lock (_storeWriteGate)
             {
                 if (_disposed) { error = "RAG service is disposed."; return null; }
@@ -1566,15 +1566,6 @@ namespace JoyfulPascal.Desktop.AI
             if (string.IsNullOrEmpty(html)) return string.Empty;
             string noBlocks = HtmlScriptStyleRegex.Replace(html, " ");
             return HtmlTagRegex.Replace(noBlocks, " ");
-        }
-
-        private static string ComputeSha256Hex(string text)
-        {
-            using var sha = SHA256.Create();
-            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(text));
-            var sb = new StringBuilder(hash.Length * 2);
-            for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
-            return sb.ToString();
         }
     }
 }

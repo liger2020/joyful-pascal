@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Helper managing the 4K Photo Mode &amp; Encrypted Photo Diary section inside <see cref="CreativeStudioController"/>,
     /// including deterministic Texture2D thumbnail lifecycle cleanup.
     /// </summary>
-    internal sealed class CreativePhotoDiarySection : IDisposable
+    internal sealed class CreativePhotoDiarySection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private readonly CreativeScrapbookSection _scrapbookSection;

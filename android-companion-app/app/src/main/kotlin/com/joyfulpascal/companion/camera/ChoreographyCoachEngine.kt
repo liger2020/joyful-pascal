@@ -71,9 +71,6 @@ object ChoreographyCoachEngine {
 
   const val MIN_LATENCY_OFFSET_MS = -250
   const val MAX_LATENCY_OFFSET_MS = 250
-  const val DEFAULT_SESSION_DURATION_SEC = 60f
-  const val MIN_SESSION_DURATION_SEC = 20f
-  const val MAX_SESSION_DURATION_SEC = 180f
 
   const val COMBO_TIER_1_THRESHOLD = 5
   const val COMBO_TIER_2_THRESHOLD = 10

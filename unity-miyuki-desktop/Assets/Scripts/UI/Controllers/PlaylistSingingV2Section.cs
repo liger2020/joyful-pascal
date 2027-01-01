@@ -14,7 +14,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Feature #9 (U9) Neural SVS 2.0, Sequential Squad Harmony, and Live Vocal Duet Coach controls.
     /// Keeps <see cref="DesktopCompanionUi"/> and <see cref="DesktopUiControllerContext"/> at +0 lines.
     /// </summary>
-    internal sealed class PlaylistSingingV2Section : IDisposable
+    internal sealed class PlaylistSingingV2Section : IUiSectionController
     {
         private sealed class PendingUiState
         {

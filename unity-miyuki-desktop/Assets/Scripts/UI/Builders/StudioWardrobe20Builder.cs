@@ -59,174 +59,94 @@ namespace JoyfulPascal.Desktop.UI
             ("Cyan", "#48F0FF", new Color(0.32f, 0.92f, 1.00f, 1f))
         };
 
+        private static readonly WardrobeLayerSlot[] LayerSlots =
+        {
+            WardrobeLayerSlot.Eyewear,
+            WardrobeLayerSlot.Headwear,
+            WardrobeLayerSlot.Neckwear,
+            WardrobeLayerSlot.Shoulders
+        };
+
         internal static WardrobeStudioSubView BuildWardrobe20Section(
             Transform parent,
             DesktopUiThemeResources theme,
             ScrollRect mainScroll)
         {
-            var sub = new WardrobeStudioSubView
-            {
-                MainScrollRect = mainScroll
-            };
+            var sub = new WardrobeStudioSubView { MainScrollRect = mainScroll };
 
-            // 1. Live Fabric Studio Presets
-            DesktopUiTheme.CreateText(
-                "FabricStudioHdr",
-                parent,
-                theme,
-                "Live Fabric Studio (Cloth & Trim — Skin/Eyes/Hair Protected)",
-                10.5f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
-
+            UiBuilderPrimitives.CreateSectionHeader(
+                "FabricStudioHdr", parent, theme,
+                "Live Fabric Studio (Cloth & Trim — Skin/Eyes/Hair Protected)", DesktopUiTheme.AccentCyan);
             UiBuilderPrimitives.AddButtonRows(parent, theme, new[]
             {
-                ("Honor", "HonorAcademy"),
-                ("Midnight Velvet", "MidnightVelvet"),
-                ("Sakura Silk", "SakuraSilk"),
-                ("Snowflake Satin", "SnowflakeSatin"),
-                ("Cozy Knit", "CozyKnitWarm"),
-                ("Cyber Neon", "CyberNeon")
+                ("Honor", "HonorAcademy"), ("Midnight Velvet", "MidnightVelvet"),
+                ("Sakura Silk", "SakuraSilk"), ("Snowflake Satin", "SnowflakeSatin"),
+                ("Cozy Knit", "CozyKnitWarm"), ("Cyber Neon", "CyberNeon")
             }, 3, DesktopUiTheme.TextPrimary, sub.FabricPresetButtons);
 
-            // 2. Primary & Accent Tint Swatches
-            RectTransform primaryRow = DesktopUiTheme.CreateRow("PrimaryTintRow", parent, 3f, 22f);
-            TextMeshProUGUI primLbl = DesktopUiTheme.CreateText("PrimaryLbl", primaryRow, theme, "Cloth", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
-            primLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 36f;
-            for (int i = 0; i < PrimaryTintSwatches.Length; i++)
-            {
-                var sw = PrimaryTintSwatches[i];
-                Color labelCol = (sw.swatch.r + sw.swatch.g + sw.swatch.b) > 1.75f
-                    ? new Color(0.10f, 0.14f, 0.22f, 1f)
-                    : DesktopUiTheme.TextPrimary;
-                Button b = DesktopUiTheme.CreateButton($"Prim_{sw.label}", primaryRow, theme, sw.label, sw.swatch, labelCol, 8.5f, null, 20f, true, out _);
-                b.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                sub.PrimaryTintButtons[sw.hex] = b;
-            }
+            AddSwatchRow("PrimaryTintRow", "PrimaryLbl", "Cloth", "Prim_", parent, theme, PrimaryTintSwatches, 8.5f, sub.PrimaryTintButtons);
+            AddSwatchRow("AccentTintRow", "AccentLbl", "Trim", "Acc_", parent, theme, AccentTintSwatches, 8.8f, sub.AccentTintButtons);
 
-            RectTransform accentRow = DesktopUiTheme.CreateRow("AccentTintRow", parent, 3f, 22f);
-            TextMeshProUGUI accLbl = DesktopUiTheme.CreateText("AccentLbl", accentRow, theme, "Trim", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
-            accLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 36f;
-            for (int i = 0; i < AccentTintSwatches.Length; i++)
-            {
-                var sw = AccentTintSwatches[i];
-                Color labelCol = (sw.swatch.r + sw.swatch.g + sw.swatch.b) > 1.75f
-                    ? new Color(0.10f, 0.14f, 0.22f, 1f)
-                    : DesktopUiTheme.TextPrimary;
-                Button b = DesktopUiTheme.CreateButton($"Acc_{sw.label}", accentRow, theme, sw.label, sw.swatch, labelCol, 8.8f, null, 20f, true, out _);
-                b.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                sub.AccentTintButtons[sw.hex] = b;
-            }
-
-            // 3. Weave & Reset Row
             RectTransform weaveRow = DesktopUiTheme.CreateRow("WeaveResetRow", parent, 4f, 24f);
-            sub.WeaveCycleButton = DesktopUiTheme.CreateButton("WeaveCycleBtn", weaveRow, theme, "Weave: Smooth", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, true, out sub.WeaveCycleLabel);
-            sub.WeaveCycleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            sub.ResetFabricButton = DesktopUiTheme.CreateButton("ResetFabricBtn", weaveRow, theme, "Reset Fabric", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, 88f, 23f, true, out _);
+            sub.WeaveCycleButton = UiBuilderPrimitives.CreateFlexButton(
+                "WeaveCycleBtn", weaveRow, theme, "Weave: Smooth", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 23f, out sub.WeaveCycleLabel);
+            sub.ResetFabricButton = DesktopUiTheme.CreateButton(
+                "ResetFabricBtn", weaveRow, theme, "Reset Fabric", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, 88f, 23f, true, out _);
 
-            // 4. Tactile Sliders
             sub.RoughnessSlider = DesktopUiTheme.CreateLabeledSlider("FabricRoughness", parent, theme, "Roughness", 0f, 1f, 0.72f, out sub.RoughnessValueText, DesktopUiTheme.AccentCyan);
             sub.SheenSlider = DesktopUiTheme.CreateLabeledSlider("FabricSheen", parent, theme, "Velvet / Satin Sheen", 0f, 1f, 0f, out sub.SheenValueText, DesktopUiTheme.AccentRose);
             sub.MetallicTrimSlider = DesktopUiTheme.CreateLabeledSlider("FabricMetallic", parent, theme, "Metallic Trim", 0f, 1f, 0f, out sub.MetallicTrimValueText, DesktopUiTheme.AccentAmber);
 
-            // 5. Layered Modular Accessories (Procedural + Custom .glb)
-            DesktopUiTheme.CreateText(
-                "ModularLayersHdr",
-                parent,
-                theme,
-                "Layered Modular Accessories (Procedural + .glb)",
-                10.5f,
-                DesktopUiTheme.AccentRose,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader(
+                "ModularLayersHdr", parent, theme, "Layered Modular Accessories (Procedural + .glb)", DesktopUiTheme.AccentRose);
 
-            WardrobeLayerSlot[] slots =
+            for (int i = 0; i < LayerSlots.Length; i++)
             {
-                WardrobeLayerSlot.Eyewear,
-                WardrobeLayerSlot.Headwear,
-                WardrobeLayerSlot.Neckwear,
-                WardrobeLayerSlot.Shoulders
-            };
-
-            for (int i = 0; i < slots.Length; i++)
-            {
-                WardrobeLayerSlot slot = slots[i];
+                WardrobeLayerSlot slot = LayerSlots[i];
                 RectTransform row = DesktopUiTheme.CreateRow($"LayerRow_{slot}", parent, 4f, 24f);
-                Button cycleBtn = DesktopUiTheme.CreateButton(
-                    $"LayerCycle_{slot}",
-                    row,
-                    theme,
-                    $"{slot}: None",
-                    DesktopUiTheme.ButtonBg,
-                    DesktopUiTheme.TextPrimary,
-                    9.5f,
-                    null,
-                    23f,
-                    true,
-                    out TextMeshProUGUI cycleLbl);
-                cycleBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-
-                Button importBtn = DesktopUiTheme.CreateButton(
-                    $"LayerImportGlb_{slot}",
-                    row,
-                    theme,
-                    "+ .glb",
-                    DesktopUiTheme.ButtonActiveBg,
-                    DesktopUiTheme.AccentCyan,
-                    9.2f,
-                    48f,
-                    23f,
-                    true,
-                    out _);
-
-                Button clearBtn = DesktopUiTheme.CreateButton(
-                    $"LayerClear_{slot}",
-                    row,
-                    theme,
-                    "x",
-                    DesktopUiTheme.ButtonBg,
-                    DesktopUiTheme.TextMuted,
-                    9.5f,
-                    24f,
-                    23f,
-                    true,
-                    out _);
-
-                sub.LayerCycleButtons[slot] = cycleBtn;
+                sub.LayerCycleButtons[slot] = UiBuilderPrimitives.CreateFlexButton(
+                    $"LayerCycle_{slot}", row, theme, $"{slot}: None", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, 23f, out TextMeshProUGUI cycleLbl);
                 sub.LayerCycleLabels[slot] = cycleLbl;
-                sub.LayerImportGlbButtons[slot] = importBtn;
-                sub.LayerClearButtons[slot] = clearBtn;
+                sub.LayerImportGlbButtons[slot] = DesktopUiTheme.CreateButton(
+                    $"LayerImportGlb_{slot}", row, theme, "+ .glb", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.2f, 48f, 23f, true, out _);
+                sub.LayerClearButtons[slot] = DesktopUiTheme.CreateButton(
+                    $"LayerClear_{slot}", row, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9.5f, 24f, 23f, true, out _);
             }
 
-            // 6. Analytical Desk & Chair SpringBone Colliders Toggle + Live Diagnostics
             RectTransform colRow = DesktopUiTheme.CreateRow("DeskChairColliderRow", parent, 4f, 25f);
-            sub.DeskChairCollidersButton = DesktopUiTheme.CreateButton(
-                "DeskChairCollidersBtn",
-                colRow,
-                theme,
-                "Desk & Chair SpringBone Colliders: On",
-                DesktopUiTheme.ButtonSelectedBg,
-                DesktopUiTheme.AccentEmerald,
-                9.5f,
-                null,
-                24f,
-                true,
-                out sub.DeskChairCollidersLabel);
-            sub.DeskChairCollidersButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            sub.DeskChairCollidersButton = UiBuilderPrimitives.CreateFlexButton(
+                "DeskChairCollidersBtn", colRow, theme, "Desk & Chair SpringBone Colliders: On",
+                DesktopUiTheme.ButtonSelectedBg, DesktopUiTheme.AccentEmerald, 9.5f, 24f, out sub.DeskChairCollidersLabel);
 
-            sub.StudioStatusText = DesktopUiTheme.CreateText(
-                "Wardrobe20Status",
-                parent,
-                theme,
-                "Fabric: HonorAcademy (Smooth) • 0 layers • Colliders On",
-                9.5f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Normal,
-                wrap: true);
+            sub.StudioStatusText = UiBuilderPrimitives.CreateWrappedText(
+                "Wardrobe20Status", parent, theme, "Fabric: HonorAcademy (Smooth) • 0 layers • Colliders On", 9.5f, DesktopUiTheme.TextMuted);
 
             return sub;
+        }
+
+        private static void AddSwatchRow(
+            string rowName,
+            string labelName,
+            string labelText,
+            string buttonPrefix,
+            Transform parent,
+            DesktopUiThemeResources theme,
+            (string label, string hex, Color swatch)[] swatches,
+            float fontSize,
+            Dictionary<string, Button> targetDict)
+        {
+            RectTransform row = DesktopUiTheme.CreateRow(rowName, parent, 3f, 22f);
+            TextMeshProUGUI lbl = DesktopUiTheme.CreateText(labelName, row, theme, labelText, 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
+            UiBuilderPrimitives.GetOrAddLayoutElement(lbl.gameObject).preferredWidth = 36f;
+            for (int i = 0; i < swatches.Length; i++)
+            {
+                var sw = swatches[i];
+                Color labelCol = (sw.swatch.r + sw.swatch.g + sw.swatch.b) > 1.75f
+                    ? new Color(0.10f, 0.14f, 0.22f, 1f)
+                    : DesktopUiTheme.TextPrimary;
+                targetDict[sw.hex] = UiBuilderPrimitives.CreateFlexButton(
+                    $"{buttonPrefix}{sw.label}", row, theme, sw.label, sw.swatch, labelCol, fontSize, 20f);
+            }
         }
     }
 }

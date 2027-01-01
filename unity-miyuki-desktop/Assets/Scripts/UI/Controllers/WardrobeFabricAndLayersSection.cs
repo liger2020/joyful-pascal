@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Live Fabric Studio, Layered Modular Accessories (procedural + .glb), and Desk/Chair
     /// SpringBone Colliders without adding a 16th top-level drawer controller.
     /// </summary>
-    internal sealed class WardrobeFabricAndLayersSection
+    internal sealed class WardrobeFabricAndLayersSection : IUiSectionController
     {
         private static readonly Dictionary<WardrobeLayerSlot, BuiltInAccessoryId[]> SlotOptions =
             new Dictionary<WardrobeLayerSlot, BuiltInAccessoryId[]>

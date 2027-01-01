@@ -1910,9 +1910,16 @@ namespace JoyfulPascal.Mobile
         {
             try
             {
-                int pos = 0;
-                object rootObj = ParseMobileJsonValue(json, ref pos, 0);
-                if (!(rootObj is Dictionary<string, object> root)) return false;
+                if (!MiyukiMiniJson.TryDeserialize(
+                        json,
+                        out object rootObj,
+                        out _,
+                        allowNonFiniteLiterals: false,
+                        maxDepth: 8) ||
+                    !(rootObj is Dictionary<string, object> root))
+                {
+                    return false;
+                }
 
                 Vector3 hips = Vector3.zero;
                 if (root.TryGetValue("hipsOffset", out object hoObj) && hoObj is List<object> ho && ho.Count >= 3 &&
@@ -2029,122 +2036,6 @@ namespace JoyfulPascal.Mobile
             }
             result = 0f;
             return false;
-        }
-
-        private static object ParseMobileJsonValue(string s, ref int i, int depth)
-        {
-            if (depth > 8) return null;
-            SkipMobileJsonWs(s, ref i);
-            if (i >= s.Length) return null;
-            char c = s[i];
-            if (c == '{') return ParseMobileJsonObject(s, ref i, depth + 1);
-            if (c == '[') return ParseMobileJsonArray(s, ref i, depth + 1);
-            if (c == '"') return ParseMobileJsonString(s, ref i);
-            if (c == 't' && i + 4 <= s.Length && string.CompareOrdinal(s, i, "true", 0, 4) == 0) { i += 4; return true; }
-            if (c == 'f' && i + 5 <= s.Length && string.CompareOrdinal(s, i, "false", 0, 5) == 0) { i += 5; return false; }
-            if (c == 'n' && i + 4 <= s.Length && string.CompareOrdinal(s, i, "null", 0, 4) == 0) { i += 4; return null; }
-            return ParseMobileJsonNumber(s, ref i);
-        }
-
-        private static Dictionary<string, object> ParseMobileJsonObject(string s, ref int i, int depth)
-        {
-            var dict = new Dictionary<string, object>(StringComparer.Ordinal);
-            i++; // '{'
-            SkipMobileJsonWs(s, ref i);
-            if (i < s.Length && s[i] == '}') { i++; return dict; }
-            while (i < s.Length)
-            {
-                SkipMobileJsonWs(s, ref i);
-                if (i >= s.Length || s[i] != '"') return null;
-                string key = ParseMobileJsonString(s, ref i);
-                if (key == null) return null;
-                SkipMobileJsonWs(s, ref i);
-                if (i >= s.Length || s[i] != ':') return null;
-                i++;
-                object val = ParseMobileJsonValue(s, ref i, depth);
-                dict[key] = val;
-                SkipMobileJsonWs(s, ref i);
-                if (i < s.Length && s[i] == ',') { i++; continue; }
-                if (i < s.Length && s[i] == '}') { i++; return dict; }
-                return null;
-            }
-            return null;
-        }
-
-        private static List<object> ParseMobileJsonArray(string s, ref int i, int depth)
-        {
-            var list = new List<object>(4);
-            i++; // '['
-            SkipMobileJsonWs(s, ref i);
-            if (i < s.Length && s[i] == ']') { i++; return list; }
-            while (i < s.Length)
-            {
-                object val = ParseMobileJsonValue(s, ref i, depth);
-                list.Add(val);
-                SkipMobileJsonWs(s, ref i);
-                if (i < s.Length && s[i] == ',') { i++; continue; }
-                if (i < s.Length && s[i] == ']') { i++; return list; }
-                return null;
-            }
-            return null;
-        }
-
-        private static string ParseMobileJsonString(string s, ref int i)
-        {
-            i++; // '"'
-            int start = i;
-            bool hasEscape = false;
-            while (i < s.Length)
-            {
-                char c = s[i++];
-                if (c == '"')
-                {
-                    if (!hasEscape) return s.Substring(start, i - start - 1);
-                    break;
-                }
-                if (c == '\\')
-                {
-                    hasEscape = true;
-                    if (i < s.Length) i++;
-                }
-            }
-            if (!hasEscape) return null;
-            var sb = new System.Text.StringBuilder(i - start);
-            for (int p = start; p < i - 1; p++)
-            {
-                char ch = s[p];
-                if (ch == '\\' && p + 1 < i - 1)
-                {
-                    char esc = s[++p];
-                    sb.Append(esc == 'n' ? '\n' : esc == 'r' ? '\r' : esc == 't' ? '\t' : esc);
-                }
-                else sb.Append(ch);
-            }
-            return sb.ToString();
-        }
-
-        private static object ParseMobileJsonNumber(string s, ref int i)
-        {
-            int start = i;
-            while (i < s.Length)
-            {
-                char c = s[i];
-                if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') i++;
-                else break;
-            }
-            if (i == start) return null;
-            string token = s.Substring(start, i - start);
-            if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) &&
-                !double.IsNaN(d) && !double.IsInfinity(d))
-            {
-                return d;
-            }
-            return null;
-        }
-
-        private static void SkipMobileJsonWs(string s, ref int i)
-        {
-            while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
         }
 
         private void EnsureMobileStageCollidersCreated()

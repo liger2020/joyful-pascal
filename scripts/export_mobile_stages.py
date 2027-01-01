@@ -17,8 +17,7 @@ Run:
 
 from __future__ import annotations
 
-import json
-import struct
+import sys
 import tempfile
 from pathlib import Path
 
@@ -26,6 +25,12 @@ import bmesh
 import bpy
 import numpy as np
 from io_scene_gltf2.io.exp.ktx import KtxEncoder
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from io_utils import load_glb, pad4_bytes, save_glb  # noqa: E402
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -235,23 +240,8 @@ def _patch_glb_with_ktx2(
     tmp_dir: Path,
 ) -> None:
     """Embed KTX2 BasisU PBR maps (Albedo, Normal, ORM, Emissive, GI AO) directly into Draco GLB."""
-    raw = glb_path.read_bytes()
-    magic, version, total_len = struct.unpack_from("<III", raw, 0)
-    assert magic == 0x46546C67 and version == 2, f"Invalid GLB header in {glb_path}"
-
-    json_len, json_type = struct.unpack_from("<II", raw, 12)
-    assert json_type == 0x4E4F534A
-    doc = json.loads(raw[20 : 20 + json_len].decode("utf-8"))
-
-    bin_offset = 20 + json_len
-    bin_len, bin_type = struct.unpack_from("<II", raw, bin_offset)
-    assert bin_type == 0x004E4942
-    bin_buf = bytearray(raw[bin_offset + 8 : bin_offset + 8 + bin_len])
-
-    def pad4(buf: bytearray) -> None:
-        rem = len(buf) % 4
-        if rem:
-            buf.extend(b"\x00" * (4 - rem))
+    doc, bin_buf = load_glb(glb_path)
+    pad4 = pad4_bytes
 
     doc.setdefault("bufferViews", [])
     doc.setdefault("images", [])
@@ -418,21 +408,7 @@ def _patch_glb_with_ktx2(
             if "KHR_texture_basisu" not in ext_list:
                 ext_list.append("KHR_texture_basisu")
 
-    pad4(bin_buf)
-    doc["buffers"][0]["byteLength"] = len(bin_buf)
-
-    json_bytes = json.dumps(doc, separators=(",", ":")).encode("utf-8")
-    while len(json_bytes) % 4 != 0:
-        json_bytes += b" "
-
-    total_size = 12 + 8 + len(json_bytes) + 8 + len(bin_buf)
-    out = bytearray()
-    out.extend(struct.pack("<III", 0x46546C67, 2, total_size))
-    out.extend(struct.pack("<II", len(json_bytes), 0x4E4F534A))
-    out.extend(json_bytes)
-    out.extend(struct.pack("<II", len(bin_buf), 0x004E4942))
-    out.extend(bin_buf)
-    glb_path.write_bytes(bytes(out))
+    save_glb(glb_path, doc, bin_buf)
 
 
 def export_one_stage(spec: dict, export_settings: dict) -> Path:

@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Roadmap #18 (C7) Live Webcam Choreography Coach &amp; Rhythm Showdown panel and floating HUD.
     /// Zero Win32 P/Invoke; keeps CreativeStudioController.cs safely under 650 lines.
     /// </summary>
-    internal sealed class CreativeChoreographyCoachSection : IDisposable
+    internal sealed class CreativeChoreographyCoachSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private readonly StringBuilder _sb = new StringBuilder(256);

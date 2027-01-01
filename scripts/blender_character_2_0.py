@@ -19,10 +19,15 @@ import math
 import os
 import sys
 
-import addon_utils
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from blender_wardrobe_common import clear_scene_keep_addons, clone_mtoon_mat  # noqa: E402
 
 
 def parse_args():
@@ -34,36 +39,12 @@ def parse_args():
     return parser.parse_args(argv)
 
 
-def clear_scene_keep_addons():
-    addon_utils.enable("bl_ext.blender_org.vrm", default_set=True)
-    for obj in list(bpy.data.objects):
-        bpy.data.objects.remove(obj, do_unlink=True)
-    for mesh in list(bpy.data.meshes):
-        if mesh.users == 0:
-            bpy.data.meshes.remove(mesh)
-    for mat in list(bpy.data.materials):
-        if mat.users == 0:
-            bpy.data.materials.remove(mat)
-    for arm in list(bpy.data.armatures):
-        if arm.users == 0:
-            bpy.data.armatures.remove(arm)
-
-
 def find_mesh_by_token(token: str):
     tok = token.lower()
     for obj in bpy.data.objects:
         if obj.type == "MESH" and tok in obj.name.lower():
             return obj
     return None
-
-
-def clone_mtoon_mat(src_mat, new_name: str, alpha_mode: str | None = None):
-    mat = src_mat.copy()
-    mat.name = new_name
-    ext = getattr(mat, "vrm_addon_extension", None)
-    if ext is not None and getattr(ext, "mtoon1", None) is not None and alpha_mode:
-        ext.mtoon1.alpha_mode = alpha_mode
-    return mat
 
 
 def separate_hair_main_and_tassels(hair_obj) -> int:

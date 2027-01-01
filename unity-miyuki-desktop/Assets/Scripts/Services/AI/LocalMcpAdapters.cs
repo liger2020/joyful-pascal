@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using JoyfulPascal.Desktop.Core;
 
 namespace JoyfulPascal.Desktop.AI
 {
@@ -445,22 +446,12 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
-            string tmpPath = canonical + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
-                File.WriteAllBytes(tmpPath, outBytes);
-                if (File.Exists(canonical))
-                {
-                    File.Replace(tmpPath, canonical, null);
-                }
-                else
-                {
-                    File.Move(tmpPath, canonical);
-                }
+                AtomicFileHelper.WriteAllBytesAtomic(canonical, outBytes, writeThrough: false);
             }
             catch (Exception ex)
             {
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch (IOException) { }
                 error = $"Failed writing calendar .ics file: {ex.Message}";
                 return false;
             }

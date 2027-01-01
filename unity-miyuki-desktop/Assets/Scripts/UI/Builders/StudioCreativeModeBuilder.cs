@@ -125,28 +125,13 @@ namespace JoyfulPascal.Desktop.UI
             if (contentRoot == null || theme == null || view == null) return;
             CreativeStudioModalView cv = view.CreativeStudioView ??= new CreativeStudioModalView();
 
-            // Top-bar Creative pill cleanly right of Watch • Study pill (244 + 106 + 6 = 356)
             Transform pillParent = view.StudioTopLeftQuickPillsRect != null ? (Transform)view.StudioTopLeftQuickPillsRect : contentRoot;
-            Image pill = DesktopUiTheme.CreateFrostedPanel(
-                "StudioCreativePill", pillParent, theme,
+            cv.PillButton = StudioHudLayoutHelper.CreateTopLeftQuickPill(
+                "StudioCreativePill", "CreativePillLabel", pillParent, theme, "Creative",
                 new Color(0.08f, 0.14f, 0.25f, 0.78f), DesktopUiTheme.AccentRose,
-                cornerRadius: 15f, blurRadius: 4f, raycastTarget: true, blockAvatarDrag: false);
-            RectTransform pillRt = pill.rectTransform;
-            pillRt.anchorMin = new Vector2(0f, 1f);
-            pillRt.anchorMax = new Vector2(0f, 1f);
-            pillRt.pivot = new Vector2(0f, 1f);
-            pillRt.anchoredPosition = new Vector2(356f, view.StudioTopLeftQuickPillsRect != null ? 0f : -134f);
-            pillRt.sizeDelta = new Vector2(96f, 30f);
-            cv.PillGroup = pill.gameObject.AddComponent<CanvasGroup>();
-            var pillBtn = pill.gameObject.AddComponent<Button>();
-            pillBtn.targetGraphic = pill;
-            pillBtn.navigation = new Navigation { mode = Navigation.Mode.None };
-            cv.PillLabel = DesktopUiTheme.CreateText(
-                "CreativePillLabel", pillRt, theme, "Creative", 10.5f,
-                DesktopUiTheme.AccentRose, TextAlignmentOptions.Center, FontStyles.Bold);
-            DesktopUiTheme.StretchFill(cv.PillLabel.rectTransform, 6f, 2f);
-            cv.PillRect = pillRt;
-            cv.PillButton = pillBtn;
+                356f, 96f, out _, out cv.PillRect, out cv.PillGroup, out cv.PillLabel,
+                anchoredY: view.StudioTopLeftQuickPillsRect != null ? 0f : -134f,
+                fontSize: 10.5f, labelPadX: 6f);
 
             RectTransform badgeParent = view.StudioTopCenterBadgeStackRect != null ? view.StudioTopCenterBadgeStackRect : contentRoot;
             BuildWebcamLiveBadge(badgeParent, theme, cv);
@@ -158,32 +143,20 @@ namespace JoyfulPascal.Desktop.UI
 
         private static void BuildWebcamLiveBadge(RectTransform parent, DesktopUiThemeResources theme, CreativeStudioModalView cv)
         {
-            Image badge = DesktopUiTheme.CreateFrostedPanel(
-                "WebcamLiveBadge", parent, theme,
-                new Color(0.10f, 0.22f, 0.26f, 0.88f), DesktopUiTheme.AccentEmerald,
-                cornerRadius: 15f, blurRadius: 4f, raycastTarget: true, blockAvatarDrag: false);
-            RectTransform rt = badge.rectTransform;
-            rt.anchorMin = new Vector2(0.5f, 1f);
-            rt.anchorMax = new Vector2(0.5f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = new Vector2(0f, -18f);
-            rt.sizeDelta = new Vector2(228f, 28f);
-
-            var hlg = badge.gameObject.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(10, 6, 3, 3);
-            hlg.spacing = 6f;
-            hlg.childAlignment = TextAnchor.MiddleCenter;
-            hlg.childForceExpandWidth = false;
-            hlg.childForceExpandHeight = true;
-            hlg.childControlWidth = true;
-            hlg.childControlHeight = true;
+            Image badge = StudioHudLayoutHelper.CreateFrostedHorizontalBar(
+                "WebcamLiveBadge", parent, theme, new Vector2(0.5f, 1f),
+                new Vector2(0f, -18f), new Vector2(228f, 28f),
+                15f, 4f, new RectOffset(10, 6, 3, 3), 6f,
+                frostTint: new Color(0.10f, 0.22f, 0.26f, 0.88f),
+                borderColor: DesktopUiTheme.AccentEmerald,
+                blockAvatarDrag: false, addCanvasGroup: false);
 
             cv.WebcamLiveLabel = DesktopUiTheme.CreateText(
-                "WebcamLiveLabel", rt, theme, "LIVE • Webcam Mirror", 10f,
+                "WebcamLiveLabel", badge.rectTransform, theme, "LIVE • Webcam Mirror", 10f,
                 DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, wrap: false);
-            cv.WebcamLiveLabel.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(cv.WebcamLiveLabel.gameObject).flexibleWidth = 1f;
             cv.WebcamLiveStopButton = DesktopUiTheme.CreateButton(
-                "WebcamLiveStopBtn", rt, theme, "Stop", DesktopUiTheme.ButtonActiveBg,
+                "WebcamLiveStopBtn", badge.rectTransform, theme, "Stop", DesktopUiTheme.ButtonActiveBg,
                 DesktopUiTheme.AccentDanger, 9.5f, 44f, 20f, pill: true, out _);
 
             badge.gameObject.SetActive(false);
@@ -192,19 +165,16 @@ namespace JoyfulPascal.Desktop.UI
 
         private static void BuildPracticeCountInBanner(RectTransform parent, DesktopUiThemeResources theme, CreativeStudioModalView cv)
         {
-            Image banner = DesktopUiTheme.CreateFrostedPanel(
-                "PracticeCountInBanner", parent, theme,
-                new Color(0.08f, 0.12f, 0.24f, 0.90f), DesktopUiTheme.AccentAmber,
-                cornerRadius: 18f, blurRadius: 5f, raycastTarget: false, blockAvatarDrag: false);
-            RectTransform rt = banner.rectTransform;
-            rt.anchorMin = new Vector2(0.5f, 0f);
-            rt.anchorMax = new Vector2(0.5f, 0f);
-            rt.pivot = new Vector2(0.5f, 0f);
-            rt.anchoredPosition = new Vector2(0f, 108f);
-            rt.sizeDelta = new Vector2(180f, 44f);
+            Image banner = StudioHudLayoutHelper.CreateAnchoredFrostedPanel(
+                "PracticeCountInBanner", parent, theme, new Vector2(0.5f, 0f),
+                new Vector2(0f, 108f), new Vector2(180f, 44f),
+                cornerRadius: 18f, blurRadius: 5f,
+                frostTint: new Color(0.08f, 0.12f, 0.24f, 0.90f),
+                borderColor: DesktopUiTheme.AccentAmber,
+                raycastTarget: false, blockAvatarDrag: false);
 
             cv.CountInLabel = DesktopUiTheme.CreateText(
-                "CountInLabel", rt, theme, "4", 22f, DesktopUiTheme.AccentAmber,
+                "CountInLabel", banner.rectTransform, theme, "4", 22f, DesktopUiTheme.AccentAmber,
                 TextAlignmentOptions.Center, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
             DesktopUiTheme.StretchFill(cv.CountInLabel.rectTransform, 8f, 2f);
 
@@ -214,35 +184,16 @@ namespace JoyfulPascal.Desktop.UI
 
         private static void BuildPhotoFloatingToolbar(RectTransform parent, DesktopUiThemeResources theme, CreativeStudioModalView cv)
         {
-            Image bar = DesktopUiTheme.CreateFrostedPanel(
-                "PhotoModeToolbar", parent, theme,
-                DesktopUiTheme.FrostedGlassBg, DesktopUiTheme.BorderCyan,
-                cornerRadius: 16f, blurRadius: 5f, raycastTarget: true, blockAvatarDrag: true);
+            Image bar = StudioHudLayoutHelper.CreateFrostedHorizontalBar(
+                "PhotoModeToolbar", parent, theme, new Vector2(0.5f, 0f),
+                new Vector2(0f, 76f), new Vector2(286f, 34f),
+                16f, 5f, new RectOffset(8, 8, 4, 4), 6f,
+                borderColor: DesktopUiTheme.BorderCyan, addCanvasGroup: false);
+
             RectTransform rt = bar.rectTransform;
-            rt.anchorMin = new Vector2(0.5f, 0f);
-            rt.anchorMax = new Vector2(0.5f, 0f);
-            rt.pivot = new Vector2(0.5f, 0f);
-            rt.anchoredPosition = new Vector2(0f, 76f);
-            rt.sizeDelta = new Vector2(286f, 34f);
-
-            var hlg = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(8, 8, 4, 4);
-            hlg.spacing = 6f;
-            hlg.childAlignment = TextAnchor.MiddleCenter;
-            hlg.childForceExpandWidth = false;
-            hlg.childForceExpandHeight = true;
-            hlg.childControlWidth = true;
-            hlg.childControlHeight = true;
-
-            cv.PhotoToolbarFreezeButton = DesktopUiTheme.CreateButton(
-                "TbFreezeBtn", rt, theme, "Freeze: On", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 10f, 92f, 24f, pill: true, out cv.PhotoToolbarFreezeLabel);
-            cv.PhotoToolbarCaptureButton = DesktopUiTheme.CreateButton(
-                "TbCaptureBtn", rt, theme, "Snap 4K", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentEmerald, 10f, 84f, 24f, pill: true, out _);
-            cv.PhotoToolbarCloseButton = DesktopUiTheme.CreateButton(
-                "TbUnfreezeBtn", rt, theme, "Resume", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextPrimary, 10f, 74f, 24f, pill: true, out _);
+            cv.PhotoToolbarFreezeButton = DesktopUiTheme.CreateButton("TbFreezeBtn", rt, theme, "Freeze: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 92f, 24f, pill: true, out cv.PhotoToolbarFreezeLabel);
+            cv.PhotoToolbarCaptureButton = DesktopUiTheme.CreateButton("TbCaptureBtn", rt, theme, "Snap 4K", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10f, 84f, 24f, pill: true, out _);
+            cv.PhotoToolbarCloseButton = DesktopUiTheme.CreateButton("TbUnfreezeBtn", rt, theme, "Resume", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 74f, 24f, pill: true, out _);
 
             bar.gameObject.SetActive(false);
             cv.PhotoToolbarRoot = bar.gameObject;
@@ -257,22 +208,14 @@ namespace JoyfulPascal.Desktop.UI
                 parent, theme, "CreativeStudioModal", 428f, 476f, 10f, 5f, out GameObject rootGo);
             v.Root = rootGo;
             v.Rect = rt;
-
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText(
-                "Title", header, theme, "Creative Studio", 13f, DesktopUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.CloseButton = DesktopUiTheme.CreateButton(
-                "CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted,
-                11f, 24f, 22f, pill: true, out _);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Creative Studio", out v.CloseButton);
 
             RectTransform tabsRow = DesktopUiTheme.CreateRow("TabsRow", rt, 4f, 26f);
-            v.TabMvButton = CreateTabBtn("TabMvBtn", tabsRow, theme, "MV Director", true, out _, 1.0f);
-            v.TabWebcamButton = CreateTabBtn("TabWebcamBtn", tabsRow, theme, "Webcam", false, out _, 0.82f);
-            v.TabPhotoButton = CreateTabBtn("TabPhotoBtn", tabsRow, theme, "4K Photo", false, out _, 0.85f);
+            v.TabMvButton = CreateTabBtn("TabMvBtn", tabsRow, theme, "MV Director", true, 1.0f);
+            v.TabWebcamButton = CreateTabBtn("TabWebcamBtn", tabsRow, theme, "Webcam", false, 0.82f);
+            v.TabPhotoButton = CreateTabBtn("TabPhotoBtn", tabsRow, theme, "4K Photo", false, 0.85f);
             Release30DUiView r30d = StudioRelease30DBuilder.EnsureView(view);
-            r30d.TabBroadcastButton = CreateTabBtn("TabBroadcastBtn", tabsRow, theme, "Broadcast & Packs", false, out _, 1.38f);
+            r30d.TabBroadcastButton = CreateTabBtn("TabBroadcastBtn", tabsRow, theme, "Broadcast & Packs", false, 1.38f);
 
             BuildMvTab(rt, theme, v);
             BuildWebcamTab(rt, theme, v);
@@ -285,61 +228,47 @@ namespace JoyfulPascal.Desktop.UI
             if (r30d.TabBroadcastBody != null) r30d.TabBroadcastBody.SetActive(false);
         }
 
-        private static Button CreateTabBtn(string name, Transform parent, DesktopUiThemeResources theme, string label, bool active, out Image bg, float flexWeight = 1f)
+        private static Button CreateTabBtn(string name, Transform parent, DesktopUiThemeResources theme, string label, bool active, float flexWeight = 1f)
         {
-            Button btn = DesktopUiTheme.CreateButton(
+            return UiBuilderPrimitives.CreateFlexButton(
                 name, parent, theme, label,
                 active ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg,
                 active ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary,
-                9.2f, null, 25f, pill: true, out _);
-            btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = flexWeight;
-            bg = btn.GetComponent<Image>();
-            return btn;
+                9.2f, 25f, flexWeight);
         }
 
         private static void BuildMvTab(Transform parent, DesktopUiThemeResources theme, CreativeStudioModalView v)
         {
             RectTransform col = DesktopUiTheme.CreateColumn("TabMvBody", parent, 5f);
-            col.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(col.gameObject).flexibleHeight = 1f;
 
             StudioCinemaTimelineBuilder.BuildMvModeSwitcherAndTimelinePanel(col, theme, v, out RectTransform presetsCol);
 
-            DesktopUiTheme.CreateText("MvPresetHdr", presetsCol, theme, "Director Preset", 10f,
-                DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("MvPresetHdr", presetsCol, theme, "Director Preset", DesktopUiTheme.AccentCyan, 10f);
             UiBuilderPrimitives.AddButtonRows(presetsCol, theme, new[]
             {
-                ("Idol Showcase", "IdolShowcase"),
-                ("Balcony Ballad", "BalconyBallad"),
-                ("High Energy", "HighEnergyCut"),
-                ("K-Pop Choreo", "KpopChoreo"),
-                ("One-Take Glide", "StudioChoom")
+                ("Idol Showcase", "IdolShowcase"), ("Balcony Ballad", "BalconyBallad"),
+                ("High Energy", "HighEnergyCut"), ("K-Pop Choreo", "KpopChoreo"), ("One-Take Glide", "StudioChoom")
             }, 3, DesktopUiTheme.TextPrimary, v.MvPresetButtons);
 
             RectTransform optsRow = DesktopUiTheme.CreateRow("MvOptsRow", presetsCol, 4f, 24f);
-            v.MvIntervalToggleButton = DesktopUiTheme.CreateButton("MvIntervalBtn", optsRow, theme, "Cuts: 4 Beats", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, false, out v.MvIntervalToggleLabel);
-            v.MvIntervalToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.MvDofToggleButton = DesktopUiTheme.CreateButton("MvDofBtn", optsRow, theme, "Bokeh: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 9.5f, null, 23f, false, out v.MvDofToggleLabel);
-            v.MvDofToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.MvSparkleToggleButton = DesktopUiTheme.CreateButton("MvSparkleBtn", optsRow, theme, "Sparkles: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.5f, null, 23f, false, out v.MvSparkleToggleLabel);
-            v.MvSparkleToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.MvIntervalToggleButton = UiBuilderPrimitives.CreateFlexButton("MvIntervalBtn", optsRow, theme, "Cuts: 4 Beats", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 23f, out v.MvIntervalToggleLabel, pill: false);
+            v.MvDofToggleButton = UiBuilderPrimitives.CreateFlexButton("MvDofBtn", optsRow, theme, "Bokeh: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 9.5f, 23f, out v.MvDofToggleLabel, pill: false);
+            v.MvSparkleToggleButton = UiBuilderPrimitives.CreateFlexButton("MvSparkleBtn", optsRow, theme, "Sparkles: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.5f, 23f, out v.MvSparkleToggleLabel, pill: false);
 
-            v.MvDirectorToggleButton = DesktopUiTheme.CreateButton(
-                "MvDirectorToggleBtn", col, theme, "Start AI MV Director",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10.5f, null, 26f, pill: true, out v.MvDirectorToggleLabel);
-
+            v.MvDirectorToggleButton = DesktopUiTheme.CreateButton("MvDirectorToggleBtn", col, theme, "Start AI MV Director", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10.5f, null, 26f, pill: true, out v.MvDirectorToggleLabel);
             StudioCinemaTimelineBuilder.BuildMvExportOptionsRow(col, theme, v);
 
             RectTransform exportRow = DesktopUiTheme.CreateRow("MvExportRow", col, 6f, 26f);
-            v.MvExportMp4Button = DesktopUiTheme.CreateButton("MvExportMp4Btn", exportRow, theme, "Export MP4", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, pill: true, out _);
-            v.MvExportMp4Button.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.MvExportMp4Button = UiBuilderPrimitives.CreateFlexButton("MvExportMp4Btn", exportRow, theme, "Export MP4", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 25f);
             v.MvCancelExportButton = DesktopUiTheme.CreateButton("MvCancelExportBtn", exportRow, theme, "Cancel", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 10f, 68f, 25f, pill: true, out _);
 
             Image statusCard = DesktopUiTheme.CreatePanel("MvStatusCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
             statusCard.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
-            v.MvStatusText = DesktopUiTheme.CreateText(
+            v.MvStatusText = UiBuilderPrimitives.CreateWrappedText(
                 "MvStatusText", statusCard.transform, theme,
                 "Beat-synced camera cuts & Timeline 2.0 splines. 4K60 10-bit HDR10 AV1/HEVC/H.264 PyAV export.",
-                9.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
+                9.5f, DesktopUiTheme.TextPrimary, alignment: TextAlignmentOptions.TopLeft);
             DesktopUiTheme.StretchFill(v.MvStatusText.rectTransform, 8f, 5f);
 
             v.TabMvBody = col.gameObject;
@@ -348,7 +277,7 @@ namespace JoyfulPascal.Desktop.UI
         private static void BuildWebcamTab(Transform parent, DesktopUiThemeResources theme, CreativeStudioModalView v)
         {
             RectTransform tabCol = DesktopUiTheme.CreateColumn("TabWebcamBody", parent, 4f);
-            tabCol.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(tabCol.gameObject).flexibleHeight = 1f;
 
             ChoreographyCoachUiView existingCoach = v.CoachView;
             ChoreographyCoachUiView coach = StudioChoreographyCoachBuilder.BuildModeSwitcher(tabCol, theme, out RectTransform col);
@@ -369,36 +298,28 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiTheme.StretchFill(noteTxt.rectTransform, 6f, 2f);
 
             RectTransform mirRow = DesktopUiTheme.CreateRow("MirrorRow", col, 6f, 26f);
-            v.WebcamMirrorToggleButton = DesktopUiTheme.CreateButton("WebcamToggleBtn", mirRow, theme, "Start Webcam Mirror", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10f, null, 25f, pill: true, out v.WebcamMirrorToggleLabel);
-            v.WebcamMirrorToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.WebcamMirrorToggleButton = UiBuilderPrimitives.CreateFlexButton("WebcamToggleBtn", mirRow, theme, "Start Webcam Mirror", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10f, 25f, out v.WebcamMirrorToggleLabel);
             v.WebcamFlipToggleButton = DesktopUiTheme.CreateButton("MirrorFlipBtn", mirRow, theme, "Flip: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 82f, 25f, pill: true, out v.WebcamFlipToggleLabel);
 
-            DesktopUiTheme.CreateText("PracticeHdr", col, theme, "Dance-With-Me Practice Mode", 10.5f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("PracticeHdr", col, theme, "Dance-With-Me Practice Mode", DesktopUiTheme.AccentRose);
             v.PracticeStartButton = DesktopUiTheme.CreateButton("PracticeStartBtn", col, theme, "Start 4-Beat Count-In Practice", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, null, 26f, pill: true, out v.PracticeStartLabel);
             UiBuilderPrimitives.CreateStepperRow(col, theme, "Tempo (0.5x-1.25x)", out v.PracticeTempoMinusButton, out v.PracticeTempoValueText, out v.PracticeTempoPlusButton);
             v.PracticeTempoValueText.text = "1.00x";
 
             RectTransform abRow = DesktopUiTheme.CreateRow("AbLoopRow", col, 4f, 24f);
-            v.PracticeSetAButton = DesktopUiTheme.CreateButton("SetABtn", abRow, theme, "Set A", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, false, out _);
-            v.PracticeSetAButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.PracticeSetBButton = DesktopUiTheme.CreateButton("SetBBtn", abRow, theme, "Set B", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, false, out _);
-            v.PracticeSetBButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.PracticeClearAbButton = DesktopUiTheme.CreateButton("ClearAbBtn", abRow, theme, "Clear A-B", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9.5f, null, 23f, false, out _);
-            v.PracticeClearAbButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-
+            v.PracticeSetAButton = UiBuilderPrimitives.CreateFlexButton("SetABtn", abRow, theme, "Set A", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 23f, pill: false);
+            v.PracticeSetBButton = UiBuilderPrimitives.CreateFlexButton("SetBBtn", abRow, theme, "Set B", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 23f, pill: false);
+            v.PracticeClearAbButton = UiBuilderPrimitives.CreateFlexButton("ClearAbBtn", abRow, theme, "Clear A-B", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9.5f, 23f, pill: false);
             v.PracticeAbStatusText = DesktopUiTheme.CreateText("AbStatus", col, theme, "A-B Loop: Off", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
 
             RectTransform recRow = DesktopUiTheme.CreateRow("RecordAndDuetRow", col, 4f, 26f);
-            v.RecordVrmaButton = DesktopUiTheme.CreateButton("RecordVrmaBtn", recRow, theme, "Record -> .vrma Take", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, null, 25f, pill: true, out v.RecordVrmaLabel);
-            v.RecordVrmaButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1.25f;
-            v.StageDuetManifestButton = DesktopUiTheme.CreateButton("StageDuetBtn", recRow, theme, "Stage Duet", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.5f, null, 25f, pill: true, out _);
-            v.StageDuetManifestButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 0.85f;
-
+            v.RecordVrmaButton = UiBuilderPrimitives.CreateFlexButton("RecordVrmaBtn", recRow, theme, "Record -> .vrma Take", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, 25f, out v.RecordVrmaLabel, 1.25f);
+            v.StageDuetManifestButton = UiBuilderPrimitives.CreateFlexButton("StageDuetBtn", recRow, theme, "Stage Duet", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.5f, 25f, 0.85f);
             v.WebcamU5TelemetryText = DesktopUiTheme.CreateText("WebcamU5Telemetry", col, theme, "U5 Mocap 2.0 • 47 Bones (30 Fingers) • 52 ARKit • Slot-3 Idle", 8.8f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft);
 
             Image statusCard = DesktopUiTheme.CreatePanel("WebcamStatusCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
             statusCard.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
-            v.WebcamStatusText = DesktopUiTheme.CreateText("WebcamStatusText", statusCard.transform, theme, "Ready. Toggle Webcam Mirror or start Dance-With-Me Practice.", 9.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
+            v.WebcamStatusText = UiBuilderPrimitives.CreateWrappedText("WebcamStatusText", statusCard.transform, theme, "Ready. Toggle Webcam Mirror or start Dance-With-Me Practice.", 9.5f, DesktopUiTheme.TextPrimary, alignment: TextAlignmentOptions.TopLeft);
             DesktopUiTheme.StretchFill(v.WebcamStatusText.rectTransform, 8f, 6f);
 
             StudioChoreographyCoachBuilder.BuildCoachSubBody(tabCol, theme, v.CoachView);
@@ -408,13 +329,11 @@ namespace JoyfulPascal.Desktop.UI
         private static void BuildPhotoTab(Transform parent, DesktopUiThemeResources theme, CreativeStudioModalView v)
         {
             RectTransform tabCol = DesktopUiTheme.CreateColumn("TabPhotoBody", parent, 4f);
-            tabCol.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
-
+            UiBuilderPrimitives.GetOrAddLayoutElement(tabCol.gameObject).flexibleHeight = 1f;
             v.ScrapbookView = StudioScrapbookBuilder.BuildModeSwitcher(tabCol, theme, out RectTransform col);
 
             RectTransform topRow = DesktopUiTheme.CreateRow("PhotoTopRow", col, 4f, 25f);
-            v.PhotoFreezeToggleButton = DesktopUiTheme.CreateButton("PhotoFreezeBtn", topRow, theme, "Freeze Pose: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 25f, pill: true, out v.PhotoFreezeToggleLabel);
-            v.PhotoFreezeToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.PhotoFreezeToggleButton = UiBuilderPrimitives.CreateFlexButton("PhotoFreezeBtn", topRow, theme, "Freeze Pose: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 25f, out v.PhotoFreezeToggleLabel);
             v.PhotoSubLightButton = DesktopUiTheme.CreateButton("PhotoSubLightBtn", topRow, theme, "Light", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.2f, 46f, 25f, pill: true, out _);
             v.PhotoSubBokehButton = DesktopUiTheme.CreateButton("PhotoSubBokehBtn", topRow, theme, "Bokeh", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.2f, 50f, 25f, pill: true, out _);
 
@@ -423,7 +342,6 @@ namespace JoyfulPascal.Desktop.UI
                 ("Neutral", "neutral"), ("Happy", "happy"), ("Surprised", "surprised"), ("Relaxed", "relaxed")
             }, 4, DesktopUiTheme.TextPrimary, v.PhotoExprButtons);
 
-            // Switchable Light / Bokeh DoF panels share the exact same vertical slot (zero Overlay 412x444 overflow)
             RectTransform lightCol = DesktopUiTheme.CreateColumn("PhotoLightPanel", col, 4f);
             UiBuilderPrimitives.AddButtonRows(lightCol, theme, new[]
             {
@@ -436,10 +354,8 @@ namespace JoyfulPascal.Desktop.UI
 
             RectTransform bokehCol = DesktopUiTheme.CreateColumn("PhotoBokehPanel", col, 4f);
             RectTransform bokehToggleRow = DesktopUiTheme.CreateRow("PhotoBokehToggleRow", bokehCol, 4f, 24f);
-            v.PhotoBokehToggleButton = DesktopUiTheme.CreateButton("PhotoBokehToggleBtn", bokehToggleRow, theme, "Bokeh: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 24f, pill: true, out v.PhotoBokehToggleLabel);
-            v.PhotoBokehToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.PhotoAutoFocusEyeButton = DesktopUiTheme.CreateButton("PhotoEyeAfBtn", bokehToggleRow, theme, "Eye AF: Lock", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, null, 24f, pill: true, out v.PhotoAutoFocusEyeLabel);
-            v.PhotoAutoFocusEyeButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.PhotoBokehToggleButton = UiBuilderPrimitives.CreateFlexButton("PhotoBokehToggleBtn", bokehToggleRow, theme, "Bokeh: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 24f, out v.PhotoBokehToggleLabel);
+            v.PhotoAutoFocusEyeButton = UiBuilderPrimitives.CreateFlexButton("PhotoEyeAfBtn", bokehToggleRow, theme, "Eye AF: Lock", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, 24f, out v.PhotoAutoFocusEyeLabel);
             v.PhotoResetBokehButton = DesktopUiTheme.CreateButton("PhotoResetBokehBtn", bokehToggleRow, theme, "Reset", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9f, 48f, 24f, false, out _);
             v.PhotoApertureSlider = DesktopUiTheme.CreateLabeledSlider("PhotoApertureSlider", bokehCol, theme, "Aperture (f/)", 1.8f, 8.0f, 2.4f, out v.PhotoApertureValueText, DesktopUiTheme.AccentCyan);
             v.PhotoFocusDistSlider = DesktopUiTheme.CreateLabeledSlider("PhotoFocusDistSlider", bokehCol, theme, "Focus Dist (m)", 0.5f, 8.0f, 1.85f, out v.PhotoFocusDistValueText, DesktopUiTheme.AccentEmerald);
@@ -451,43 +367,27 @@ namespace JoyfulPascal.Desktop.UI
 
             v.PhotoCaptionInput = DesktopUiTheme.CreateInputField("PhotoCaptionInput", col, theme, "Photo Diary caption...", 10f, false, 26f);
             RectTransform snapRow = DesktopUiTheme.CreateRow("PhotoSnapRow", col, 4f, 25f);
-            v.PhotoCapture1080Button = DesktopUiTheme.CreateButton("Snap1080Btn", snapRow, theme, "Snap 1080p", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, null, 24f, pill: true, out _);
-            v.PhotoCapture1080Button.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.PhotoCapture4KButton = DesktopUiTheme.CreateButton("Snap4KBtn", snapRow, theme, "Snap 4K", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.5f, null, 24f, pill: true, out _);
-            v.PhotoCapture4KButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.PhotoCapture1080Button = UiBuilderPrimitives.CreateFlexButton("Snap1080Btn", snapRow, theme, "Snap 1080p", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, 24f);
+            v.PhotoCapture4KButton = UiBuilderPrimitives.CreateFlexButton("Snap4KBtn", snapRow, theme, "Snap 4K", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.5f, 24f);
             v.PhotoClearLightButton = DesktopUiTheme.CreateButton("ClearLightBtn", snapRow, theme, "Reset Light", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9.5f, 78f, 24f, false, out _);
-
             v.PhotoStatusText = DesktopUiTheme.CreateText("PhotoStatusText", col, theme, "Encrypted Photo Diary (DPAPI)", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
 
             Image offerCard = DesktopUiTheme.CreatePanel(
                 "PhotoMilestoneOfferCard", col, theme.RoundedPanelSprite, new Color(0.11f, 0.16f, 0.28f, 0.94f),
                 theme.RoundedBorderSprite, DesktopUiTheme.AccentAmber, raycastTarget: true);
             offerCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
-            var offerHlg = offerCard.gameObject.AddComponent<HorizontalLayoutGroup>();
-            offerHlg.padding = new RectOffset(6, 5, 3, 3);
-            offerHlg.spacing = 4f;
-            offerHlg.childAlignment = TextAnchor.MiddleLeft;
-            offerHlg.childForceExpandWidth = false;
-            offerHlg.childForceExpandHeight = false;
-            offerHlg.childControlWidth = true;
-            offerHlg.childControlHeight = true;
-            v.PhotoMilestoneOfferText = DesktopUiTheme.CreateText(
+            UiBuilderPrimitives.ConfigureHorizontalLayout(offerCard.gameObject, 4f, new RectOffset(6, 5, 3, 3), TextAnchor.MiddleLeft, false, false);
+            v.PhotoMilestoneOfferText = UiBuilderPrimitives.CreateWrappedText(
                 "PhotoMilestoneOfferText", offerCard.transform, theme,
-                "Milestone reached! Frame a photo on Miyuki's desk?",
-                8.6f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, wrap: true);
-            v.PhotoMilestoneOfferText.overflowMode = TextOverflowModes.Truncate;
-            v.PhotoMilestoneOfferText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.PhotoMilestoneFrameLatestButton = DesktopUiTheme.CreateButton(
-                "MilestoneFrameBtn", offerCard.transform, theme, "Frame", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentEmerald, 8.8f, 48f, 22f, pill: true, out _);
-            v.PhotoMilestoneDismissButton = DesktopUiTheme.CreateButton(
-                "MilestoneDismissBtn", offerCard.transform, theme, "x", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextMuted, 8.8f, 22f, 22f, pill: true, out _);
+                "Milestone reached! Frame a photo on Miyuki's desk?", 8.6f, DesktopUiTheme.AccentAmber, FontStyles.Bold, truncate: true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(v.PhotoMilestoneOfferText.gameObject).flexibleWidth = 1f;
+            v.PhotoMilestoneFrameLatestButton = DesktopUiTheme.CreateButton("MilestoneFrameBtn", offerCard.transform, theme, "Frame", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 8.8f, 48f, 22f, pill: true, out _);
+            v.PhotoMilestoneDismissButton = DesktopUiTheme.CreateButton("MilestoneDismissBtn", offerCard.transform, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 8.8f, 22f, 22f, pill: true, out _);
             offerCard.gameObject.SetActive(false);
             v.PhotoMilestoneOfferRoot = offerCard.gameObject;
 
             ScrollRect diaryScroll = DesktopUiTheme.CreateScrollView("DiaryScroll", col, theme, DesktopUiTheme.InputBg, out v.DiaryListContent);
-            LayoutElement dl = diaryScroll.gameObject.AddComponent<LayoutElement>();
+            LayoutElement dl = UiBuilderPrimitives.GetOrAddLayoutElement(diaryScroll.gameObject);
             dl.flexibleHeight = 1f;
             dl.minHeight = 82f;
 

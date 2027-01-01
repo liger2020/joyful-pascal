@@ -15,7 +15,6 @@ Enforces Option A Android VRM Lock:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import shutil
 import subprocess
@@ -23,6 +22,12 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from io_utils import sha256_file  # noqa: E402
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -55,14 +60,6 @@ EXPECTED_SPECMASK_NAMES: Tuple[str, ...] = (
     "miyuki_outfit_dress_shirt_specmask.png",
     "miyuki_uniform_specmask.png",
 )
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest().upper()
 
 
 def parse_csv_selection(raw: Optional[str], allowed: Sequence[str], default: Sequence[str], flag_name: str) -> List[str]:

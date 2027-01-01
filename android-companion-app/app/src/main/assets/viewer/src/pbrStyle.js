@@ -7,6 +7,7 @@ import { RGBELoader } from '../lib/RGBELoader.js';
 import { viewerState, mtoonOutlineMaterials } from './state.js';
 import { sceneContext } from './scene.js';
 import { applyAnimePolishToRoot, isShibaMiyukiAvatar } from './animePolish.js';
+import { isModularWardrobeSubtree } from './mathAndDisposeUtils.js';
 
 export const VALID_RENDER_STYLES = ['Auto', 'AnimeToon', 'SemiRealisticPBR'];
 
@@ -21,16 +22,6 @@ export const BUNDLED_HDRI_FILES = {
 let pmremGenerator = null;
 let rgbeLoader = null;
 const hdriInFlightPromises = new Map();
-
-function isModularWardrobeSubtree(obj) {
-  let cur = obj;
-  while (cur) {
-    if (cur.userData && cur.userData.isModularWardrobeLayer) return true;
-    if (typeof cur.name === 'string' && cur.name.startsWith('MiyukiModularLayer_')) return true;
-    cur = cur.parent;
-  }
-  return false;
-}
 
 function getPmremGenerator(renderer) {
   if (!renderer || typeof renderer.getContext !== 'function') return null;

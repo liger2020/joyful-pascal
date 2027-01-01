@@ -3,6 +3,7 @@
     "rootNamespace": "JoyfulPascal.Companion.Editor",
     "references": [
         "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Miyuki.Core.Editor",
         "JoyfulPascal.Studio",
         "VRM10",
         "UniGLTF",

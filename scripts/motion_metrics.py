@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import struct
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -31,6 +30,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 import anime_motion_core as core  # noqa: E402
+from io_utils import load_glb  # noqa: E402
 
 try:
     import bpy  # type: ignore
@@ -85,27 +85,8 @@ LOOPING_CLIPS = {
 # ---------------------------------------------------------------------------
 
 def _read_glb(path: Path) -> Tuple[Dict[str, Any], bytes]:
-    data = path.read_bytes()
-    if len(data) < 20:
-        raise ValueError(f"Invalid GLB file (too short): {path}")
-    magic, _version, _length = struct.unpack("<III", data[:12])
-    if magic != 0x46546C67:
-        raise ValueError(f"Invalid GLB magic in {path}: {hex(magic)}")
-
-    offset = 12
-    gltf: Optional[Dict[str, Any]] = None
-    blob = b""
-    while offset + 8 <= len(data):
-        chunk_len, chunk_type = struct.unpack("<II", data[offset:offset + 8])
-        chunk_data = data[offset + 8:offset + 8 + chunk_len]
-        if chunk_type == 0x4E4F534A:  # JSON
-            gltf = json.loads(chunk_data.decode("utf-8"))
-        elif chunk_type == 0x004E4942:  # BIN
-            blob = chunk_data
-        offset += 8 + chunk_len
-    if gltf is None:
-        raise ValueError(f"GLB missing JSON chunk: {path}")
-    return gltf, blob
+    gltf, bin_data = load_glb(path, require_bin=False)
+    return gltf, bytes(bin_data)
 
 
 def _read_accessor(gltf: Dict[str, Any], blob: bytes, idx: int) -> np.ndarray:

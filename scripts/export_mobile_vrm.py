@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import copy
 import io
-import json
 import struct
 import sys
 from pathlib import Path
@@ -19,6 +18,12 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 from PIL import Image
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from io_utils import load_glb, pad4_bytes as _pad4, save_glb  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOCKED_ANDROID_VRM_REL = Path("android-companion-app") / "app" / "src" / "main" / "assets" / "models" / "shiba_miyuki.vrm"
@@ -114,12 +119,6 @@ _CTYPE_INFO: Dict[int, Tuple[str, int]] = {
 }
 
 
-def _pad4(buf: bytearray, pad_byte: int = 0) -> None:
-    rem = len(buf) % 4
-    if rem:
-        buf.extend(bytes([pad_byte]) * (4 - rem))
-
-
 def assert_output_not_locked_android_vrm(output_path: Path) -> None:
     resolved_out = output_path.resolve()
     locked_abs = (REPO_ROOT / LOCKED_ANDROID_VRM_REL).resolve()
@@ -132,47 +131,6 @@ def assert_output_not_locked_android_vrm(output_path: Path) -> None:
         raise ValueError(
             f"Refusing to overwrite Option A locked Android VRM path: {resolved_out}"
         )
-
-
-def load_glb(path: Path) -> Tuple[dict, bytearray]:
-    with path.open("rb") as f:
-        header = f.read(12)
-        if len(header) < 12:
-            raise ValueError(f"Truncated GLB header in {path}")
-        magic, ver, total_len = struct.unpack("<III", header)
-        if magic != 0x46546C67 or ver != 2:
-            raise ValueError(f"Invalid glTF2/VRM header in {path}: magic=0x{magic:08x}, ver={ver}")
-        json_hdr = f.read(8)
-        if len(json_hdr) < 8:
-            raise ValueError(f"Missing JSON chunk header in {path}")
-        json_len, json_type = struct.unpack("<II", json_hdr)
-        if json_type != 0x4E4F534A:
-            raise ValueError(f"Expected JSON chunk in {path}, got 0x{json_type:08x}")
-        gltf = json.loads(f.read(json_len).decode("utf-8"))
-        bin_hdr = f.read(8)
-        if len(bin_hdr) < 8:
-            raise ValueError(f"Missing BIN chunk header in {path}")
-        bin_len, bin_type = struct.unpack("<II", bin_hdr)
-        if bin_type != 0x004E4942:
-            raise ValueError(f"Expected BIN chunk in {path}, got 0x{bin_type:08x}")
-        bin_data = bytearray(f.read(bin_len))
-    return gltf, bin_data
-
-
-def save_glb(path: Path, gltf: dict, bin_data: bytearray) -> int:
-    _pad4(bin_data, 0x00)
-    gltf["buffers"] = [{"byteLength": len(bin_data)}]
-    json_bytes = bytearray(json.dumps(gltf, separators=(",", ":")).encode("utf-8"))
-    _pad4(json_bytes, 0x20)
-    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as f:
-        f.write(struct.pack("<III", 0x46546C67, 2, total_len))
-        f.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))
-        f.write(json_bytes)
-        f.write(struct.pack("<II", len(bin_data), 0x004E4942))
-        f.write(bin_data)
-    return total_len
 
 
 def _extract_accessor_packed_bytes(gltf: dict, bin_data: bytearray, acc_idx: int) -> bytes:

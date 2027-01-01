@@ -17,7 +17,7 @@ namespace JoyfulPascal.Desktop.UI
     /// 1-click weak-concept FSRS drills, and bounded PDF/Diagram Slot-3 OCR ingestion.
     /// Zero Win32 P/Invoke; uses Task fire-and-forget safety; keeps WatchAlongRagController.cs strictly under 650 lines.
     /// </summary>
-    internal sealed class StudyVaultGraphSection : IDisposable
+    internal sealed class StudyVaultGraphSection : IUiSectionController
     {
         private DesktopUiControllerContext _ctx;
         private StudyVaultGraphUiView _view;

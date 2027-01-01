@@ -53,75 +53,17 @@ namespace JoyfulPascal.Desktop.UI
 
             var modeView = new StudioWorkspaceModeView();
 
-            Image bar = DesktopUiTheme.CreateFrostedPanel(
-                "StudioWorkspaceModeBar",
-                parent,
-                theme,
-                DesktopUiTheme.FrostedGlassBg,
-                DesktopUiTheme.FrostedGlassBorder,
-                cornerRadius: 19f,
-                blurRadius: 6f,
-                raycastTarget: true,
-                blockAvatarDrag: true);
+            Image bar = StudioHudLayoutHelper.CreateFrostedHorizontalBar(
+                "StudioWorkspaceModeBar", parent, theme, new Vector2(1f, 1f),
+                new Vector2(-184f, -24f), new Vector2(262f, 38f),
+                19f, 6f, new RectOffset(5, 5, 5, 5), 4f,
+                childForceExpandWidth: true, childForceExpandHeight: true);
 
             RectTransform rt = bar.rectTransform;
-            rt.anchorMin = new Vector2(1f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = new Vector2(-184f, -24f);
-            rt.sizeDelta = new Vector2(262f, 38f);
-            modeView.BarGroup = bar.gameObject.AddComponent<CanvasGroup>();
-
-            var hlg = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(5, 5, 5, 5);
-            hlg.spacing = 4f;
-            hlg.childAlignment = TextAnchor.MiddleCenter;
-            hlg.childForceExpandWidth = true;
-            hlg.childForceExpandHeight = true;
-            hlg.childControlWidth = true;
-            hlg.childControlHeight = true;
-
-            modeView.AssistantButton = DesktopUiTheme.CreateButton(
-                "ModeAssistantBtn",
-                rt,
-                theme,
-                "Assistant",
-                DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan,
-                10.5f,
-                preferredWidth: 82f,
-                preferredHeight: 28f,
-                pill: true,
-                out modeView.AssistantLabel);
-            DesktopUiTheme.AttachTooltip(modeView.AssistantButton, "Assistant & Focus Mode", view);
-
-            modeView.CompanionButton = DesktopUiTheme.CreateButton(
-                "ModeCompanionBtn",
-                rt,
-                theme,
-                "Companion",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextMuted,
-                10.5f,
-                preferredWidth: 86f,
-                preferredHeight: 28f,
-                pill: true,
-                out modeView.CompanionLabel);
-            DesktopUiTheme.AttachTooltip(modeView.CompanionButton, "Cozy Companion Mode", view);
-
-            modeView.CreativeButton = DesktopUiTheme.CreateButton(
-                "ModeCreativeBtn",
-                rt,
-                theme,
-                "Creative",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextMuted,
-                10.5f,
-                preferredWidth: 76f,
-                preferredHeight: 28f,
-                pill: true,
-                out modeView.CreativeLabel);
-            DesktopUiTheme.AttachTooltip(modeView.CreativeButton, "Creative Stage Mode", view);
+            modeView.BarGroup = bar.GetComponent<CanvasGroup>();
+            modeView.AssistantButton = CreateBarPillButton("ModeAssistantBtn", rt, theme, "Assistant", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 82f, "Assistant & Focus Mode", view, out modeView.AssistantLabel);
+            modeView.CompanionButton = CreateBarPillButton("ModeCompanionBtn", rt, theme, "Companion", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10.5f, 86f, "Cozy Companion Mode", view, out modeView.CompanionLabel);
+            modeView.CreativeButton = CreateBarPillButton("ModeCreativeBtn", rt, theme, "Creative", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10.5f, 76f, "Creative Stage Mode", view, out modeView.CreativeLabel);
 
             modeView.BarRoot = bar.gameObject;
             modeView.BarRect = rt;
@@ -136,61 +78,32 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiView view,
             StudioWorkspaceModeView modeView)
         {
-            Image toyBar = DesktopUiTheme.CreateFrostedPanel(
-                "StudioCompanionToyBar",
-                parent,
-                theme,
-                DesktopUiTheme.FrostedGlassBg,
-                DesktopUiTheme.FrostedGlassBorder,
-                cornerRadius: 19f,
-                blurRadius: 6f,
-                raycastTarget: true,
-                blockAvatarDrag: true);
+            Image toyBar = StudioHudLayoutHelper.CreateFrostedHorizontalBar(
+                "StudioCompanionToyBar", parent, theme, new Vector2(1f, 0f),
+                new Vector2(-18f, 22f), new Vector2(264f, 38f),
+                19f, 6f, new RectOffset(6, 6, 5, 5), 4f,
+                childForceExpandWidth: false, childForceExpandHeight: true);
 
             RectTransform trt = toyBar.rectTransform;
-            trt.anchorMin = new Vector2(1f, 0f);
-            trt.anchorMax = new Vector2(1f, 0f);
-            trt.pivot = new Vector2(1f, 0f);
-            trt.anchoredPosition = new Vector2(-18f, 22f);
-            trt.sizeDelta = new Vector2(264f, 38f);
-            modeView.ToyBarGroup = toyBar.gameObject.AddComponent<CanvasGroup>();
-
-            var hlg = toyBar.gameObject.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(6, 6, 5, 5);
-            hlg.spacing = 4f;
-            hlg.childAlignment = TextAnchor.MiddleCenter;
-            hlg.childForceExpandWidth = false;
-            hlg.childForceExpandHeight = true;
-            hlg.childControlWidth = true;
-            hlg.childControlHeight = true;
-
-            modeView.ToyFireflyButton = DesktopUiTheme.CreateButton(
-                "ToyFireflyBtn", trt, theme, "Firefly",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber,
-                10f, preferredWidth: 66f, preferredHeight: 28f, pill: true, out modeView.ToyFireflyLabel);
-            DesktopUiTheme.AttachTooltip(modeView.ToyFireflyButton, "Glowing Firefly Toy", view);
-
-            modeView.ToyPlaneButton = DesktopUiTheme.CreateButton(
-                "ToyPlaneBtn", trt, theme, "Plane",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan,
-                10f, preferredWidth: 60f, preferredHeight: 28f, pill: true, out modeView.ToyPlaneLabel);
-            DesktopUiTheme.AttachTooltip(modeView.ToyPlaneButton, "Paper Plane Toy", view);
-
-            modeView.ToyPenButton = DesktopUiTheme.CreateButton(
-                "ToyPenBtn", trt, theme, "Pen",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose,
-                10f, preferredWidth: 54f, preferredHeight: 28f, pill: true, out modeView.ToyPenLabel);
-            DesktopUiTheme.AttachTooltip(modeView.ToyPenButton, "Floating Pen Toy", view);
-
-            modeView.ToyOffButton = DesktopUiTheme.CreateButton(
-                "ToyOffBtn", trt, theme, "Off",
-                DesktopUiTheme.ButtonSelectedBg, DesktopUiTheme.TextPrimary,
-                10f, preferredWidth: 52f, preferredHeight: 28f, pill: true, out modeView.ToyOffLabel);
-            DesktopUiTheme.AttachTooltip(modeView.ToyOffButton, "Put Toy Away", view);
+            modeView.ToyBarGroup = toyBar.GetComponent<CanvasGroup>();
+            modeView.ToyFireflyButton = CreateBarPillButton("ToyFireflyBtn", trt, theme, "Firefly", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 10f, 66f, "Glowing Firefly Toy", view, out modeView.ToyFireflyLabel);
+            modeView.ToyPlaneButton = CreateBarPillButton("ToyPlaneBtn", trt, theme, "Plane", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 60f, "Paper Plane Toy", view, out modeView.ToyPlaneLabel);
+            modeView.ToyPenButton = CreateBarPillButton("ToyPenBtn", trt, theme, "Pen", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 54f, "Floating Pen Toy", view, out modeView.ToyPenLabel);
+            modeView.ToyOffButton = CreateBarPillButton("ToyOffBtn", trt, theme, "Off", DesktopUiTheme.ButtonSelectedBg, DesktopUiTheme.TextPrimary, 10f, 52f, "Put Toy Away", view, out modeView.ToyOffLabel);
 
             modeView.ToyBarRoot = toyBar.gameObject;
             modeView.ToyBarRect = trt;
             modeView.ToyBarRoot.SetActive(false);
+        }
+
+        private static Button CreateBarPillButton(
+            string name, Transform parent, DesktopUiThemeResources theme, string label,
+            Color bg, Color fg, float fontSize, float width, string tooltip, DesktopUiView view,
+            out TextMeshProUGUI labelText)
+        {
+            Button btn = DesktopUiTheme.CreateButton(name, parent, theme, label, bg, fg, fontSize, width, 28f, pill: true, out labelText);
+            DesktopUiTheme.AttachTooltip(btn, tooltip, view);
+            return btn;
         }
     }
 }

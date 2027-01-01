@@ -15,7 +15,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Resolves <see cref="LiveConcertDirectorService"/> via <c>CompanionContext.TryGetService</c>
     /// so <see cref="DesktopCompanionUi"/> and <see cref="DesktopUiControllerContext"/> gain zero lines.
     /// </summary>
-    internal sealed class RosterLiveConcertSection : IDisposable
+    internal sealed class RosterLiveConcertSection : IUiSectionController
     {
         private sealed class PendingUiUpdate
         {

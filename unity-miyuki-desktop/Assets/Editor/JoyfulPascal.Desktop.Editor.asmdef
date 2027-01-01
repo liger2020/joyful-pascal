@@ -3,6 +3,7 @@
     "rootNamespace": "JoyfulPascal.Desktop.Editor",
     "references": [
         "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Miyuki.Core.Editor",
         "JoyfulPascal.Desktop",
         "JoyfulPascal.Desktop.Core",
         "JoyfulPascal.Desktop.Avatar",

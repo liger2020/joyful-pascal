@@ -10,11 +10,13 @@ namespace JoyfulPascal.Desktop.UI
     /// SettingsDrawerController. Resolves DeskWindow3DService via CompanionContext to keep
     /// DesktopUiControllerContext and DesktopCompanionUi below line ceilings.
     /// </summary>
-    internal sealed class SettingsDeskWindow3DSection : IDisposable
+    internal sealed class SettingsDeskWindow3DSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private DeskWindow3DUiView _ui;
         private DeskWindow3DService _service;
+        private bool _subscribed;
+        private bool _disposed;
         private bool _suppress;
         private bool _expanded;
 
@@ -85,11 +87,15 @@ namespace JoyfulPascal.Desktop.UI
 
         private void ResolveService()
         {
-            if (_service != null || _ctx?.CompanionContext == null) return;
+            if (_disposed || _service != null || _ctx?.CompanionContext == null) return;
             if (_ctx.CompanionContext.TryGetService<DeskWindow3DService>(out DeskWindow3DService svc))
             {
                 _service = svc;
-                _service.OnStateChanged += HandleServiceStateChanged;
+                if (!_subscribed)
+                {
+                    _service.OnStateChanged += HandleServiceStateChanged;
+                    _subscribed = true;
+                }
             }
         }
 
@@ -173,10 +179,14 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
-            if (_service != null)
+            if (_disposed) return;
+            _disposed = true;
+            if (_service != null && _subscribed)
             {
                 _service.OnStateChanged -= HandleServiceStateChanged;
+                _subscribed = false;
             }
+            _service = null;
         }
     }
 }

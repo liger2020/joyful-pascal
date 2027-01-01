@@ -341,19 +341,6 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         /// <summary>
-        /// Composes up to two cel-safe bounce tints multiplicatively (e.g., C14 Mood Weather + C5 Chameleon Light)
-        /// and re-clamps strictly to [0.82, 1.18] so stacked systems never break MToon Anime cel gamut.
-        /// </summary>
-        public static Color ComposeCelSafeTints(Color tintA, float weightA, Color tintB, float weightB)
-        {
-            float wa = SafeClamp(weightA, 0f, 1f, 0f);
-            float wb = SafeClamp(weightB, 0f, 1f, 0f);
-            Color a = Color.Lerp(Color.white, LumenMirrorLightMath.ClampExternalBounceTint(tintA, MaxCelSafeTintDeviation), wa);
-            Color b = Color.Lerp(Color.white, LumenMirrorLightMath.ClampExternalBounceTint(tintB, MaxCelSafeTintDeviation), wb);
-            return LumenMirrorLightMath.ClampExternalBounceTint(new Color(a.r * b.r, a.g * b.g, a.b * b.b, 1f), MaxCelSafeTintDeviation);
-        }
-
-        /// <summary>
         /// Derives deterministic Wave 3.1 Whisper-to-Room acoustic parameters from a Digital Twin .spz room's
         /// AABB dimensions and average splat density/absorption, strictly clamped in Option 1 ASMR mode.
         /// </summary>

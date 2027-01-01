@@ -48,186 +48,60 @@ namespace JoyfulPascal.Desktop.UI
             var ui = new RealityLockUiView();
             view.VisualLabView.RealityLockView = ui;
 
-            Image card = DesktopUiTheme.CreatePanel(
-                "C5RealityLockCard",
-                parent,
-                theme.RoundedPanelSprite,
-                DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite,
-                DesktopUiTheme.AccentCyan,
-                raycastTarget: false);
-            var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(8, 8, 6, 6);
-            vlg.spacing = 4f;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
-            ui.CardRoot = card.gameObject;
+            CollapsibleFeatureCardRefs card = UiBuilderPrimitives.CreateCollapsibleFeatureCard(
+                parent, theme,
+                cardName: "C5RealityLockCard",
+                accentColor: DesktopUiTheme.AccentCyan,
+                headerRowName: "RealityLockHdrRow",
+                headerName: "RealityLockHeader",
+                headerTitle: "C5 Reality Lock • Chameleon & Acoustics",
+                toggleBtnName: "RealityLockExpandBtn",
+                statusName: "RealityLockStatus",
+                initialStatus: "Reality Lock OFF (Opt-In • +/-18% Cel-Safe)",
+                bodyName: "RealityLockBody");
 
-            RectTransform hdrRow = DesktopUiTheme.CreateRow("RealityLockHdrRow", card.transform, 4f, 22f);
-            TextMeshProUGUI hdr = DesktopUiTheme.CreateText(
-                "RealityLockHeader",
-                hdrRow,
-                theme,
-                "C5 Reality Lock • Chameleon & Acoustics",
-                10.0f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold);
-            hdr.overflowMode = TextOverflowModes.Truncate;
-            hdr.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            ui.ToggleBodyButton = DesktopUiTheme.CreateButton(
-                "RealityLockExpandBtn",
-                hdrRow,
-                theme,
-                "Expand",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentCyan,
-                9f,
-                56f,
-                20f,
-                true,
-                out ui.ToggleBodyLabel);
-
-            ui.StatusText = DesktopUiTheme.CreateText(
-                "RealityLockStatus",
-                card.transform,
-                theme,
-                "Reality Lock OFF (Opt-In • +/-18% Cel-Safe)",
-                9.2f,
-                DesktopUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold,
-                wrap: true);
-
-            var bodyGo = new GameObject("RealityLockBody", typeof(RectTransform), typeof(VerticalLayoutGroup));
-            bodyGo.transform.SetParent(card.transform, false);
-            var bodyVlg = bodyGo.GetComponent<VerticalLayoutGroup>();
-            bodyVlg.spacing = 4f;
-            bodyVlg.childForceExpandWidth = true;
-            bodyVlg.childForceExpandHeight = false;
-            bodyVlg.childControlWidth = true;
-            bodyVlg.childControlHeight = true;
-            ui.BodyRoot = bodyGo;
-            bodyGo.SetActive(false);
+            ui.CardRoot = card.CardRoot;
+            ui.ToggleBodyButton = card.ToggleButton;
+            ui.ToggleBodyLabel = card.ToggleLabel;
+            ui.StatusText = card.StatusText;
+            ui.BodyRoot = card.BodyRoot;
+            Transform body = card.BodyRect;
 
             ui.MasterToggle = DesktopUiTheme.CreateToggle(
-                "RealityLockMasterToggle",
-                bodyGo.transform,
-                theme,
-                "Enable Reality Lock (Chameleon Light + Acoustics)",
-                9.5f,
-                false);
+                "RealityLockMasterToggle", body, theme, "Enable Reality Lock (Chameleon Light + Acoustics)", 9.5f, false);
 
-            RectTransform srcRow = DesktopUiTheme.CreateRow("RealityLockSrcRow", bodyGo.transform, 4f, 22f);
-            ui.LightSourceButton = DesktopUiTheme.CreateButton(
-                "RealityLockSrcBtn",
-                srcRow,
-                theme,
-                "Light: SplatRoomDerived",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentCyan,
-                9.2f,
-                null,
-                22f,
-                true,
-                out ui.LightSourceLabel);
-            ui.LightSourceButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            RectTransform srcRow = DesktopUiTheme.CreateRow("RealityLockSrcRow", body, 4f, 22f);
+            ui.LightSourceButton = UiBuilderPrimitives.CreateFlexButton(
+                "RealityLockSrcBtn", srcRow, theme, "Light: SplatRoomDerived",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.2f, 22f, out ui.LightSourceLabel);
             ui.SampleMonitorButton = DesktopUiTheme.CreateButton(
-                "RealityLockSampleBtn",
-                srcRow,
-                theme,
-                "Sample",
-                DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentEmerald,
-                9.2f,
-                62f,
-                22f,
-                true,
-                out _);
+                "RealityLockSampleBtn", srcRow, theme, "Sample",
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.2f, 62f, 22f, true, out _);
 
             ui.StrengthSlider = DesktopUiTheme.CreateLabeledSlider(
-                "RealityLockStrengthSlider",
-                bodyGo.transform,
-                theme,
-                "Chameleon Light Strength (+/-18% Cap)",
-                0f,
-                1f,
-                0.75f,
-                out ui.StrengthValueText,
-                DesktopUiTheme.AccentCyan);
-
+                "RealityLockStrengthSlider", body, theme, "Chameleon Light Strength (+/-18% Cap)",
+                0f, 1f, 0.75f, out ui.StrengthValueText, DesktopUiTheme.AccentCyan);
             ui.ManualKelvinSlider = DesktopUiTheme.CreateLabeledSlider(
-                "RealityLockKelvinSlider",
-                bodyGo.transform,
-                theme,
-                "Manual Room Color Temp (K)",
-                2400f,
-                9000f,
-                5200f,
-                out ui.ManualKelvinValueText,
-                DesktopUiTheme.AccentRose);
+                "RealityLockKelvinSlider", body, theme, "Manual Room Color Temp (K)",
+                2400f, 9000f, 5200f, out ui.ManualKelvinValueText, DesktopUiTheme.AccentRose);
 
             ui.AcousticsPresetButton = DesktopUiTheme.CreateButton(
-                "RealityLockAcousticsBtn",
-                bodyGo.transform,
-                theme,
-                "Acoustics: SplatAutoDerived",
-                DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentRose,
-                9.2f,
-                null,
-                22f,
-                true,
-                out ui.AcousticsPresetLabel);
-
+                "RealityLockAcousticsBtn", body, theme, "Acoustics: SplatAutoDerived",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.2f, null, 22f, true, out ui.AcousticsPresetLabel);
             ui.AcousticsWetSlider = DesktopUiTheme.CreateLabeledSlider(
-                "RealityLockWetSlider",
-                bodyGo.transform,
-                theme,
-                "Whisper-to-Room Wet Mix (ASMR-Clamped)",
-                0f,
-                1f,
-                0.65f,
-                out ui.AcousticsWetValueText,
-                DesktopUiTheme.AccentEmerald);
+                "RealityLockWetSlider", body, theme, "Whisper-to-Room Wet Mix (ASMR-Clamped)",
+                0f, 1f, 0.65f, out ui.AcousticsWetValueText, DesktopUiTheme.AccentEmerald);
 
             ui.LanScalarSyncToggle = DesktopUiTheme.CreateToggle(
-                "RealityLockLanToggle",
-                bodyGo.transform,
-                theme,
-                "Accept Android LAN Light Scalars (Zero Pixels)",
-                9.2f,
-                true);
-
+                "RealityLockLanToggle", body, theme, "Accept Android LAN Light Scalars (Zero Pixels)", 9.2f, true);
             ui.HearthSyncToggle = DesktopUiTheme.CreateToggle(
-                "RealityLockHearthToggle",
-                bodyGo.transform,
-                theme,
-                "Sync Optional Local Ambient Hearth Bulb",
-                9.2f,
-                false);
+                "RealityLockHearthToggle", body, theme, "Sync Optional Local Ambient Hearth Bulb", 9.2f, false);
 
-            ui.SummaryText = DesktopUiTheme.CreateText(
-                "RealityLockSummary",
-                bodyGo.transform,
-                theme,
-                "RAM-only scalars. Studio 11 Baseline constants preserved.",
-                8.8f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                wrap: true);
-
-            ui.HearthStatusText = DesktopUiTheme.CreateText(
-                "RealityLockHearthStatus",
-                bodyGo.transform,
-                theme,
-                "Hearth Off",
-                8.6f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft,
-                wrap: true);
+            ui.SummaryText = UiBuilderPrimitives.CreateWrappedText(
+                "RealityLockSummary", body, theme,
+                "RAM-only scalars. Studio 11 Baseline constants preserved.", 8.8f, DesktopUiTheme.TextMuted);
+            ui.HearthStatusText = UiBuilderPrimitives.CreateWrappedText(
+                "RealityLockHearthStatus", body, theme, "Hearth Off", 8.6f, DesktopUiTheme.TextMuted);
         }
     }
 }

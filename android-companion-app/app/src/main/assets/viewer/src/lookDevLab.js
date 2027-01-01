@@ -10,6 +10,7 @@ import {
   morphTargetsCurrent,
   microExpressionOverrides,
 } from './state.js';
+import { clamp, clamp01 } from './mathAndDisposeUtils.js';
 
 export const LOOKDEV_CLAMP_BOUNDS = Object.freeze({
   sdfSoftness: [0.005, 0.12],
@@ -91,16 +92,6 @@ const _seenMaterialUuids = new Set();
 const _scratchColor = new THREE.Color();
 const _mergedMicroScratch = { cheekBlush: 0.0, softCatSmile: 0.0 };
 
-function clamp01(v) {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return 0.0;
-  return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
-}
-
-function clampRange(v, lo, hi, fallback) {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  return v < lo ? lo : (v > hi ? hi : v);
-}
-
 export function createCalibratedLookDevProfile() {
   return {
     ...LOOKDEV_PRESETS.MiyukiCalibrated,
@@ -128,7 +119,7 @@ export function sanitizeLookDevProfile(raw) {
       : 'Auto',
   };
   for (const [k, [lo, hi]] of Object.entries(LOOKDEV_CLAMP_BOUNDS)) {
-    out[k] = clampRange(Number(raw[k]), lo, hi, def[k]);
+    out[k] = clamp(raw[k], lo, hi, def[k]);
   }
   return out;
 }

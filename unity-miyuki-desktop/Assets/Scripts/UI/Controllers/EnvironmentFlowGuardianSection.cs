@@ -12,7 +12,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Feature #14 (C2) Deep-Work Flow Guardian controls. Resolves <see cref="DeepWorkFlowGuardianService"/>
     /// via <c>CompanionContext.TryGetService</c> so <see cref="DesktopUiControllerContext"/> gains zero lines.
     /// </summary>
-    internal sealed class EnvironmentFlowGuardianSection : IDisposable
+    internal sealed class EnvironmentFlowGuardianSection : IUiSectionController
     {
         private sealed class PendingUiUpdate
         {

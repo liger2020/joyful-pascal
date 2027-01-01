@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
 import { notifyAndroid } from './expressions.js';
+import { sanitizeFinite } from './mathAndDisposeUtils.js';
 
 const CENTRIPETAL_ALPHA = 0.5;
 const HARD_CUT_EPS = 1e-4;
@@ -26,11 +27,6 @@ const cinemaState = {
   lastBeat: 0,
   exposureBiasEv: 0.0,
 };
-
-function finiteOr(v, fallback) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 function vSub(a, b) {
   return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -61,7 +57,7 @@ function safeLerp(a, b, tA, tB, t) {
 }
 
 export function evaluateCentripetalCatmullRom(p0, p1, p2, p3, t01, alpha = CENTRIPETAL_ALPHA) {
-  const clamped = Math.max(0.0, Math.min(1.0, finiteOr(t01, 0)));
+  const clamped = Math.max(0.0, Math.min(1.0, sanitizeFinite(t01, 0)));
   const t0 = 0.0;
   const t1 = t0 + knotStep(p0, p1, alpha);
   const t2 = t1 + knotStep(p1, p2, alpha);
@@ -77,10 +73,10 @@ export function evaluateCentripetalCatmullRom(p0, p1, p2, p3, t01, alpha = CENTR
 
 function normalizeVec3(v, fallback) {
   if (Array.isArray(v) && v.length >= 3) {
-    return [finiteOr(v[0], fallback[0]), finiteOr(v[1], fallback[1]), finiteOr(v[2], fallback[2])];
+    return [sanitizeFinite(v[0], fallback[0]), sanitizeFinite(v[1], fallback[1]), sanitizeFinite(v[2], fallback[2])];
   }
   if (v && typeof v === 'object') {
-    return [finiteOr(v.x, fallback[0]), finiteOr(v.y, fallback[1]), finiteOr(v.z, fallback[2])];
+    return [sanitizeFinite(v.x, fallback[0]), sanitizeFinite(v.y, fallback[1]), sanitizeFinite(v.z, fallback[2])];
   }
   return fallback.slice();
 }
@@ -88,16 +84,16 @@ function normalizeVec3(v, fallback) {
 function normalizeKeyframe(kf, idx) {
   return {
     keyframeId: (kf && typeof kf.keyframeId === 'string' && kf.keyframeId.trim()) ? kf.keyframeId.trim() : `kf_${idx}`,
-    beat: Math.max(0, finiteOr(kf && kf.beat, 0)),
+    beat: Math.max(0, sanitizeFinite(kf && kf.beat, 0)),
     position: normalizeVec3(kf && kf.position, [0, 1.25, 2.4]),
     target: normalizeVec3(kf && kf.target, [0, 1.0, 0]),
-    fov: THREE.MathUtils.clamp(finiteOr(kf && kf.fov, 30), 12, 95),
-    rollDeg: THREE.MathUtils.clamp(finiteOr(kf && kf.rollDeg, 0), -45, 45),
+    fov: THREE.MathUtils.clamp(sanitizeFinite(kf && kf.fov, 30), 12, 95),
+    rollDeg: THREE.MathUtils.clamp(sanitizeFinite(kf && kf.rollDeg, 0), -45, 45),
     bokehEnabled: Boolean(kf && kf.bokehEnabled),
     autoFocusEye: kf && kf.autoFocusEye !== undefined ? Boolean(kf.autoFocusEye) : true,
-    focusDistance: THREE.MathUtils.clamp(finiteOr(kf && kf.focusDistance, 2.0), 0.35, 12.0),
-    aperture: THREE.MathUtils.clamp(finiteOr(kf && kf.aperture, 2.8), 1.8, 8.0),
-    focalLength: THREE.MathUtils.clamp(finiteOr(kf && kf.focalLength, 50), 35, 85),
+    focusDistance: THREE.MathUtils.clamp(sanitizeFinite(kf && kf.focusDistance, 2.0), 0.35, 12.0),
+    aperture: THREE.MathUtils.clamp(sanitizeFinite(kf && kf.aperture, 2.8), 1.8, 8.0),
+    focalLength: THREE.MathUtils.clamp(sanitizeFinite(kf && kf.focalLength, 50), 35, 85),
     hardCut: Boolean(kf && kf.hardCut),
     _order: idx,
   };
@@ -108,7 +104,7 @@ function normalizeKeyframe(kf, idx) {
  * matching tests/golden/u16_cinema_mv_photo2_vectors.json.
  */
 export function evaluateCinemaTimeline(keyframes, beat) {
-  const safeBeat = Math.max(0, finiteOr(beat, 0));
+  const safeBeat = Math.max(0, sanitizeFinite(beat, 0));
   if (!Array.isArray(keyframes) || keyframes.length === 0) {
     return {
       position: [0, 1.25, 2.4],
@@ -210,13 +206,13 @@ export function evaluateCinemaTimeline(keyframes, beat) {
 }
 
 export function evaluateCinemaActiveCues(cues, beat) {
-  const safeBeat = Math.max(0, finiteOr(beat, 0));
+  const safeBeat = Math.max(0, sanitizeFinite(beat, 0));
   const active = {};
   if (!Array.isArray(cues) || cues.length === 0) return active;
 
   const ordered = cues
     .filter((c) => c && typeof c === 'object' && typeof c.kind === 'string')
-    .map((c, idx) => ({ ...c, beat: Math.max(0, finiteOr(c.beat, 0)), durationBeats: Math.max(0, finiteOr(c.durationBeats, 0)), _order: idx }))
+    .map((c, idx) => ({ ...c, beat: Math.max(0, sanitizeFinite(c.beat, 0)), durationBeats: Math.max(0, sanitizeFinite(c.durationBeats, 0)), _order: idx }))
     .sort((a, b) => (a.beat !== b.beat ? a.beat - b.beat : a._order - b._order));
 
   for (let i = 0; i < ordered.length; i++) {
@@ -227,7 +223,7 @@ export function evaluateCinemaActiveCues(cues, beat) {
         cueId: ev.cueId || `cue_${i}`,
         kind: ev.kind,
         payload: String(ev.payload || ''),
-        floatValue: finiteOr(ev.floatValue, 1.0),
+        floatValue: sanitizeFinite(ev.floatValue, 1.0),
       };
     }
   }
@@ -243,14 +239,14 @@ export function applyCinemaCamera(payload) {
   const obj = typeof payload === 'string' ? JSON.parse(payload) : payload;
   if (!obj || typeof obj !== 'object') return getCinemaDiagnostics();
 
-  const beat = Math.max(0, finiteOr(obj.beat, 0));
+  const beat = Math.max(0, sanitizeFinite(obj.beat, 0));
   const sample = Array.isArray(obj.keyframes) && obj.keyframes.length > 0
     ? evaluateCinemaTimeline(obj.keyframes, beat)
     : {
         position: normalizeVec3(obj.position, [0, 1.25, 2.4]),
         target: normalizeVec3(obj.target, [0, 1.0, 0]),
-        fov: THREE.MathUtils.clamp(finiteOr(obj.fov, 30), 12, 95),
-        rollDeg: THREE.MathUtils.clamp(finiteOr(obj.rollDeg, 0), -45, 45),
+        fov: THREE.MathUtils.clamp(sanitizeFinite(obj.fov, 30), 12, 95),
+        rollDeg: THREE.MathUtils.clamp(sanitizeFinite(obj.rollDeg, 0), -45, 45),
         bokehEnabled: Boolean(obj.bokehEnabled),
         autoFocusEye: true,
         focusDistance: 2.0,
@@ -346,15 +342,15 @@ export function clearCinemaCamera() {
 }
 
 export function setCinemaExposureBias(ev) {
-  const clamped = THREE.MathUtils.clamp(finiteOr(ev, 0.0), -3.0, 3.0);
+  const clamped = THREE.MathUtils.clamp(sanitizeFinite(ev, 0.0), -3.0, 3.0);
   cinemaState.exposureBiasEv = clamped;
   viewerState.cinemaExposureBiasEv = clamped;
   return clamped;
 }
 
 export function captureCinemaFrame(maxDim = 1280, quality = 0.92) {
-  const safeMax = Math.max(160, Math.min(2560, Math.round(finiteOr(maxDim, 1280))));
-  const safeQ = THREE.MathUtils.clamp(finiteOr(quality, 0.92), 0.5, 1.0);
+  const safeMax = Math.max(160, Math.min(2560, Math.round(sanitizeFinite(maxDim, 1280))));
+  const safeQ = THREE.MathUtils.clamp(sanitizeFinite(quality, 0.92), 0.5, 1.0);
   if (typeof window !== 'undefined' && window.CompanionBridge && typeof window.CompanionBridge.captureSnapshot === 'function') {
     window.CompanionBridge.captureSnapshot(safeMax, safeQ);
     return true;

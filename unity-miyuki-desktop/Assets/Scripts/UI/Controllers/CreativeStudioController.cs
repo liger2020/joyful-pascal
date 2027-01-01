@@ -205,6 +205,7 @@ namespace JoyfulPascal.Desktop.UI
             _broadcastSection = null;
             _photoSection?.Dispose();
             _photoSection = null;
+            _mvSection?.Dispose();
             _mvSection = null;
         }
 

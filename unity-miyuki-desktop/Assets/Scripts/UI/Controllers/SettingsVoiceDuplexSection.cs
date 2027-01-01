@@ -9,7 +9,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Collaborator owned by <see cref="SettingsDrawerController"/> managing the Full-Duplex Voice
     /// VAD toggle, microphone selector, echo-gate barge-in sensitivity slider, and back-channel toggle.
     /// </summary>
-    internal sealed class SettingsVoiceDuplexSection
+    internal sealed class SettingsVoiceDuplexSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private Action<FullDuplexStateChangedEvent> _stateHandler;

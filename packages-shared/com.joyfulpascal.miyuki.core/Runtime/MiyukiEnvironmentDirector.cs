@@ -1647,7 +1647,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (windowSkylineMaterial != null)
             {
-                if (windowSkylineMaterial.HasProperty("_SkyGradientMode")) windowSkylineMaterial.SetFloat("_SkyGradientMode", hasPaintedVistas ? 2f : 1f);
+                if (windowSkylineMaterial.HasProperty("_SkyGradientMode")) windowSkylineMaterial.SetFloat("_SkyGradientMode", hasPaintedVistas ? 2f : 0f);
                 if (hasPaintedVistas)
                 {
                     windowSkylineMaterial.SetTexture("_BaseMap", primaryVista);

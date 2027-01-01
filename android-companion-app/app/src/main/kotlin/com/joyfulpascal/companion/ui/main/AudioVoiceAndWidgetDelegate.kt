@@ -11,7 +11,7 @@ import com.joyfulpascal.companion.ui.components.VrmViewportController
 import com.joyfulpascal.companion.voice.MiyukiSingingController
 import com.joyfulpascal.companion.voice.MiyukiSoundscapeEngine
 import com.joyfulpascal.companion.voice.VoiceAndLipSyncManager
-import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
+import com.joyfulpascal.companion.widget.MiyukiWidgetActions
 import com.joyfulpascal.companion.widget.WidgetCompanionSummary
 import com.joyfulpascal.companion.widget.WidgetSummaryCache
 import kotlinx.coroutines.CoroutineDispatcher
@@ -246,9 +246,9 @@ internal class AudioVoiceAndWidgetDelegate(
   }
 
   fun handleWidgetAction(rawToken: String?) {
-    val action = MiyukiQuickWidgetProvider.sanitizeWidgetAction(rawToken) ?: return
+    val action = MiyukiWidgetActions.sanitizeWidgetAction(rawToken) ?: return
     when (action) {
-      MiyukiQuickWidgetProvider.ACTION_CHAT -> {
+      MiyukiWidgetActions.ACTION_CHAT -> {
         uiState.update {
           it.copy(
             isStudioSheetOpen = false,
@@ -257,28 +257,28 @@ internal class AudioVoiceAndWidgetDelegate(
           )
         }
       }
-      MiyukiQuickWidgetProvider.ACTION_VOICE -> {
+      MiyukiWidgetActions.ACTION_VOICE -> {
         uiState.update { it.copy(isStudioSheetOpen = false) }
         if (!uiState.value.isListeningVoice) {
           onToggleVoiceListening()
         }
       }
-      MiyukiQuickWidgetProvider.ACTION_SOUNDSCAPE -> {
+      MiyukiWidgetActions.ACTION_SOUNDSCAPE -> {
         onToggleSoundscapePlayPause()
       }
-      MiyukiQuickWidgetProvider.ACTION_PHOTO_DIARY -> {
+      MiyukiWidgetActions.ACTION_PHOTO_DIARY -> {
         onSetStudioSheetOpen(true, 7)
       }
-      MiyukiQuickWidgetProvider.ACTION_POMODORO_TOGGLE -> {
+      MiyukiWidgetActions.ACTION_POMODORO_TOGGLE -> {
         uiState.update {
           it.copy(statusBannerMessage = "Pomodoro Focus toggled from Home-Screen Glance Widget.")
         }
         syncWidgetSummaryCache()
       }
-      MiyukiQuickWidgetProvider.ACTION_STUDY_FLASHCARD -> {
+      MiyukiWidgetActions.ACTION_STUDY_FLASHCARD -> {
         onSetStudioSheetOpen(true, 6)
       }
-      MiyukiQuickWidgetProvider.ACTION_LAN_SYNC_NOW -> {
+      MiyukiWidgetActions.ACTION_LAN_SYNC_NOW -> {
         onSetStudioSheetOpen(true, 4)
       }
     }

@@ -95,100 +95,32 @@ namespace JoyfulPascal.Desktop.UI
             if (contentRoot == null || theme == null || view == null) return;
 
             Transform pillParent = view.StudioTopLeftQuickPillsRect != null ? (Transform)view.StudioTopLeftQuickPillsRect : contentRoot;
-            Image pill = DesktopUiTheme.CreateFrostedPanel(
-                "StudioWatchRagPill",
-                pillParent,
-                theme,
-                new Color(0.08f, 0.14f, 0.25f, 0.78f),
-                DesktopUiTheme.AccentCyan,
-                cornerRadius: 15f,
-                blurRadius: 4f,
-                raycastTarget: true,
-                blockAvatarDrag: false);
+            view.StudioWatchRagPillButton = StudioHudLayoutHelper.CreateTopLeftQuickPill(
+                "StudioWatchRagPill", "WatchRagPillLabel", pillParent, theme, "Watch • Study",
+                new Color(0.08f, 0.14f, 0.25f, 0.78f), DesktopUiTheme.AccentCyan,
+                244f, 106f, out _, out view.StudioWatchRagPillRect,
+                out view.StudioWatchRagPillGroup, out _,
+                anchoredY: view.StudioTopLeftQuickPillsRect != null ? 0f : -134f,
+                fontSize: 10.5f, labelPadX: 6f);
 
-            RectTransform pillRt = pill.rectTransform;
-            pillRt.anchorMin = new Vector2(0f, 1f);
-            pillRt.anchorMax = new Vector2(0f, 1f);
-            pillRt.pivot = new Vector2(0f, 1f);
-            pillRt.anchoredPosition = new Vector2(244f, view.StudioTopLeftQuickPillsRect != null ? 0f : -134f);
-            pillRt.sizeDelta = new Vector2(106f, 30f);
-            view.StudioWatchRagPillGroup = pill.gameObject.AddComponent<CanvasGroup>();
-
-            var pillBtn = pill.gameObject.AddComponent<Button>();
-            pillBtn.targetGraphic = pill;
-            pillBtn.navigation = new Navigation { mode = Navigation.Mode.None };
-
-            TextMeshProUGUI pillLbl = DesktopUiTheme.CreateText(
-                "WatchRagPillLabel",
-                pillRt,
-                theme,
-                "Watch • Study",
-                10.5f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.Center,
-                FontStyles.Bold);
-            DesktopUiTheme.StretchFill(pillLbl.rectTransform, 6f, 2f);
-
-            view.StudioWatchRagPillRect = pillRt;
-            view.StudioWatchRagPillButton = pillBtn;
-
-            // Top-center compact "LIVE • Watching" badge (hidden until IsWatching == true)
             Transform badgeParent = view.StudioTopCenterBadgeStackRect != null ? (Transform)view.StudioTopCenterBadgeStackRect : contentRoot;
-            Image badge = DesktopUiTheme.CreateFrostedPanel(
-                "WatchAlongLiveBadge",
-                badgeParent,
-                theme,
-                new Color(0.24f, 0.09f, 0.14f, 0.88f),
-                DesktopUiTheme.AccentRose,
-                cornerRadius: 15f,
-                blurRadius: 4f,
-                raycastTarget: true,
-                blockAvatarDrag: false);
-
-            RectTransform badgeRt = badge.rectTransform;
-            badgeRt.anchorMin = new Vector2(0.5f, 1f);
-            badgeRt.anchorMax = new Vector2(0.5f, 1f);
-            badgeRt.pivot = new Vector2(0.5f, 1f);
-            badgeRt.anchoredPosition = new Vector2(0f, -18f);
-            badgeRt.sizeDelta = new Vector2(224f, 30f);
-
-            var badgeHlg = badge.gameObject.AddComponent<HorizontalLayoutGroup>();
-            badgeHlg.padding = new RectOffset(10, 6, 4, 4);
-            badgeHlg.spacing = 6f;
-            badgeHlg.childAlignment = TextAnchor.MiddleCenter;
-            badgeHlg.childForceExpandWidth = false;
-            badgeHlg.childForceExpandHeight = true;
-            badgeHlg.childControlWidth = true;
-            badgeHlg.childControlHeight = true;
+            Image badge = StudioHudLayoutHelper.CreateFrostedHorizontalBar(
+                "WatchAlongLiveBadge", badgeParent, theme, new Vector2(0.5f, 1f),
+                new Vector2(0f, -18f), new Vector2(224f, 30f),
+                15f, 4f, new RectOffset(10, 6, 4, 4), 6f,
+                frostTint: new Color(0.24f, 0.09f, 0.14f, 0.88f),
+                borderColor: DesktopUiTheme.AccentRose,
+                blockAvatarDrag: false, addCanvasGroup: false);
 
             view.WatchAlongLiveLabelText = DesktopUiTheme.CreateText(
-                "LiveWatchLabel",
-                badgeRt,
-                theme,
-                "LIVE • Watching",
-                10.5f,
-                DesktopUiTheme.AccentAmber,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold,
-                wrap: false);
-            view.WatchAlongLiveLabelText.enableAutoSizing = true;
-            view.WatchAlongLiveLabelText.fontSizeMin = 8.5f;
-            view.WatchAlongLiveLabelText.fontSizeMax = 10.5f;
-            view.WatchAlongLiveLabelText.overflowMode = TextOverflowModes.Truncate;
-            view.WatchAlongLiveLabelText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                "LiveWatchLabel", badge.rectTransform, theme, "LIVE • Watching", 10.5f,
+                DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, wrap: false);
+            UiBuilderPrimitives.ConfigureAutoSize(view.WatchAlongLiveLabelText, 8.5f, 10.5f, truncate: true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.WatchAlongLiveLabelText.gameObject).flexibleWidth = 1f;
 
             view.WatchAlongLiveStopButton = DesktopUiTheme.CreateButton(
-                "LiveWatchStopBtn",
-                badgeRt,
-                theme,
-                "Stop",
-                DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentDanger,
-                10f,
-                46f,
-                22f,
-                pill: true,
-                out _);
+                "LiveWatchStopBtn", badge.rectTransform, theme, "Stop", DesktopUiTheme.ButtonActiveBg,
+                DesktopUiTheme.AccentDanger, 10f, 46f, 22f, pill: true, out _);
 
             badge.gameObject.SetActive(false);
             view.WatchAlongLiveBadgeRoot = badge.gameObject;
@@ -206,39 +138,16 @@ namespace JoyfulPascal.Desktop.UI
                 parent, theme, "WatchAlongAndRagModal", 412f, 496f, 10f, 5f, out GameObject rootGo);
             v.Root = rootGo;
             v.Rect = rt;
-
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText(
-                "Title", header, theme, "Watch-Along & Study Coach", 13f, DesktopUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.CloseButton = DesktopUiTheme.CreateButton(
-                "CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted,
-                11f, 24f, 22f, pill: true, out _);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Watch-Along & Study Coach", out v.CloseButton);
 
             RectTransform tabsRow = DesktopUiTheme.CreateRow("TabsRow", rt, 4f, 26f);
-            v.TabWatchButton = DesktopUiTheme.CreateButton(
-                "TabWatchBtn", tabsRow, theme, "Watch VLM", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 9.4f, null, 25f, pill: true, out _);
-            (v.TabWatchButton.GetComponent<LayoutElement>() ?? v.TabWatchButton.gameObject.AddComponent<LayoutElement>()).flexibleWidth = 1f;
+            v.TabWatchButton = UiBuilderPrimitives.CreateFlexButton("TabWatchBtn", tabsRow, theme, "Watch VLM", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.4f, 25f, 1f);
             v.TabWatchBg = v.TabWatchButton.GetComponent<Image>();
-
-            v.TabRagButton = DesktopUiTheme.CreateButton(
-                "TabRagBtn", tabsRow, theme, "Study RAG", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextPrimary, 9.4f, null, 25f, pill: true, out _);
-            (v.TabRagButton.GetComponent<LayoutElement>() ?? v.TabRagButton.gameObject.AddComponent<LayoutElement>()).flexibleWidth = 1f;
+            v.TabRagButton = UiBuilderPrimitives.CreateFlexButton("TabRagBtn", tabsRow, theme, "Study RAG", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.4f, 25f, 1f);
             v.TabRagBg = v.TabRagButton.GetComponent<Image>();
-
-            v.TabDebateButton = DesktopUiTheme.CreateButton(
-                "TabDebateBtn", tabsRow, theme, "Debate", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextPrimary, 9.4f, null, 25f, pill: true, out _);
-            (v.TabDebateButton.GetComponent<LayoutElement>() ?? v.TabDebateButton.gameObject.AddComponent<LayoutElement>()).flexibleWidth = 0.85f;
+            v.TabDebateButton = UiBuilderPrimitives.CreateFlexButton("TabDebateBtn", tabsRow, theme, "Debate", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.4f, 25f, 0.85f);
             v.TabDebateBg = v.TabDebateButton.GetComponent<Image>();
-
-            v.TabTheaterButton = DesktopUiTheme.CreateButton(
-                "TabTheaterBtn", tabsRow, theme, "Theater", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextPrimary, 9.4f, null, 25f, pill: true, out _);
-            (v.TabTheaterButton.GetComponent<LayoutElement>() ?? v.TabTheaterButton.gameObject.AddComponent<LayoutElement>()).flexibleWidth = 0.88f;
+            v.TabTheaterButton = UiBuilderPrimitives.CreateFlexButton("TabTheaterBtn", tabsRow, theme, "Theater", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.4f, 25f, 0.88f);
             v.TabTheaterBg = v.TabTheaterButton.GetComponent<Image>();
 
             BuildWatchAlongTab(rt, theme, v);
@@ -269,34 +178,28 @@ namespace JoyfulPascal.Desktop.UI
         private static void BuildWatchAlongTab(Transform parent, DesktopUiThemeResources theme, WatchAlongRagModalView v)
         {
             RectTransform col = DesktopUiTheme.CreateColumn("TabWatchBody", parent, 5f);
-            col.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(col.gameObject).flexibleHeight = 1f;
 
             Image privacyCard = DesktopUiTheme.CreatePanel(
                 "PrivacyCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
                 theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
             privacyCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
             v.PrivacyNoteText = DesktopUiTheme.CreateText(
-                "PrivacyNote", privacyCard.transform, theme,
-                "Zero-Disk RAM Only • Sensitive Windows Blocked", 9.5f,
-                DesktopUiTheme.AccentEmerald, TextAlignmentOptions.Center, FontStyles.Bold);
+                "PrivacyNote", privacyCard.transform, theme, "Zero-Disk RAM Only • Sensitive Windows Blocked",
+                9.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.Center, FontStyles.Bold);
             DesktopUiTheme.StretchFill(v.PrivacyNoteText.rectTransform, 6f, 2f);
 
             v.WatchToggleButton = DesktopUiTheme.CreateButton(
                 "WatchToggleBtn", col, theme, "Start Watch-Along", DesktopUiTheme.ButtonActiveBg,
                 DesktopUiTheme.AccentEmerald, 11f, null, 28f, pill: true, out v.WatchToggleLabel);
 
-            DesktopUiTheme.CreateText("ModeHdr", col, theme, "Companion Commentary Mode", 10.5f,
-                DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("ModeHdr", col, theme, "Companion Commentary Mode", DesktopUiTheme.AccentCyan);
             UiBuilderPrimitives.AddButtonRows(col, theme, new[]
             {
-                ("Anime/Movie", "AnimeMovie"),
-                ("Gaming", "Gaming"),
-                ("Coding/Study", "CodingStudy")
+                ("Anime/Movie", "AnimeMovie"), ("Gaming", "Gaming"), ("Coding/Study", "CodingStudy")
             }, 3, DesktopUiTheme.TextPrimary, v.ModeButtons);
 
-            UiBuilderPrimitives.CreateStepperRow(
-                col, theme, "Interval (5s-30s)",
-                out v.IntervalMinusButton, out v.IntervalValueText, out v.IntervalPlusButton);
+            UiBuilderPrimitives.CreateStepperRow(col, theme, "Interval (5s-30s)", out v.IntervalMinusButton, out v.IntervalValueText, out v.IntervalPlusButton);
             v.IntervalValueText.text = "8s";
 
             v.GroupBanterButton = DesktopUiTheme.CreateButton(
@@ -304,34 +207,20 @@ namespace JoyfulPascal.Desktop.UI
                 DesktopUiTheme.TextMuted, 10.5f, null, 25f, pill: false, out v.GroupBanterLabel);
 
             RectTransform qaRow = DesktopUiTheme.CreateRow("ScreenQaRow", col, 6f, 28f);
-            v.ScreenQuestionInput = DesktopUiTheme.CreateInputField(
-                "ScreenQuestionInput", qaRow, theme, "Ask about active screen...", 10.5f, false, 28f);
-            v.AskScreenButton = DesktopUiTheme.CreateButton(
-                "AskScreenBtn", qaRow, theme, "Ask Screen", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 10.5f, 84f, 28f, pill: false, out _);
+            v.ScreenQuestionInput = DesktopUiTheme.CreateInputField("ScreenQuestionInput", qaRow, theme, "Ask about active screen...", 10.5f, false, 28f);
+            v.AskScreenButton = DesktopUiTheme.CreateButton("AskScreenBtn", qaRow, theme, "Ask Screen", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 84f, 28f, pill: false, out _);
 
-            Image reactionCard = DesktopUiTheme.CreatePanel(
-                "WatchReactionCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
-            LayoutElement reactionLe = reactionCard.gameObject.AddComponent<LayoutElement>();
+            Image reactionCard = UiBuilderPrimitives.CreateFeatureCard(
+                "WatchReactionCard", col, theme, DesktopUiTheme.BorderSubtle, spacing: 2f, padH: 8, padV: 6, childForceExpandHeight: true);
+            LayoutElement reactionLe = UiBuilderPrimitives.GetOrAddLayoutElement(reactionCard.gameObject);
             reactionLe.flexibleHeight = 1f;
             reactionLe.minHeight = 96f;
-            var rVlg = reactionCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            rVlg.padding = new RectOffset(8, 8, 6, 6);
-            rVlg.spacing = 2f;
-            rVlg.childForceExpandWidth = true;
-            rVlg.childForceExpandHeight = true;
-            rVlg.childControlWidth = true;
-            rVlg.childControlHeight = true;
 
-            v.WatchReactionText = DesktopUiTheme.CreateText(
+            v.WatchReactionText = UiBuilderPrimitives.CreateWrappedText(
                 "WatchReactionText", reactionCard.transform, theme,
                 "Disarmed on launch (explicit opt-in). Click Start Watch-Along or Ask Screen.",
-                10.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
-            v.WatchReactionText.enableAutoSizing = true;
-            v.WatchReactionText.fontSizeMin = 8.5f;
-            v.WatchReactionText.fontSizeMax = 10.5f;
-            v.WatchReactionText.overflowMode = TextOverflowModes.Truncate;
+                10.5f, DesktopUiTheme.TextPrimary, alignment: TextAlignmentOptions.TopLeft);
+            UiBuilderPrimitives.ConfigureAutoSize(v.WatchReactionText, 8.5f, 10.5f, truncate: true);
 
             v.TabWatchBody = col.gameObject;
         }
@@ -339,71 +228,51 @@ namespace JoyfulPascal.Desktop.UI
         private static void BuildStudyRagTab(Transform parent, DesktopUiThemeResources theme, WatchAlongRagModalView v)
         {
             RectTransform tabCol = DesktopUiTheme.CreateColumn("TabRagBody", parent, 4f);
-            tabCol.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(tabCol.gameObject).flexibleHeight = 1f;
             v.VaultGraphView = StudioStudyVaultGraphBuilder.BuildModeSwitcher(tabCol, theme, out RectTransform col);
 
             RectTransform topRow = DesktopUiTheme.CreateRow("RagTopRow", col, 6f, 25f);
-            v.AddDocButton = DesktopUiTheme.CreateButton(
-                "AddDocBtn", topRow, theme, "+ Add Doc", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 10f, 92f, 24f, pill: true, out _);
-            v.RagChatToggleButton = DesktopUiTheme.CreateButton(
-                "RagChatToggleBtn", topRow, theme, "RAG Chat: On", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentEmerald, 10f, null, 24f, pill: false, out v.RagChatToggleLabel);
-            v.RagChatToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.AddDocButton = DesktopUiTheme.CreateButton("AddDocBtn", topRow, theme, "+ Add Doc", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 92f, 24f, pill: true, out _);
+            v.RagChatToggleButton = UiBuilderPrimitives.CreateFlexButton("RagChatToggleBtn", topRow, theme, "RAG Chat: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10f, 24f, out v.RagChatToggleLabel, pill: false);
 
-            ScrollRect docsScroll = DesktopUiTheme.CreateScrollView(
-                "RagDocsScroll", col, theme, DesktopUiTheme.InputBg, out v.DocsListContent);
-            LayoutElement docsLe = docsScroll.gameObject.AddComponent<LayoutElement>();
+            ScrollRect docsScroll = DesktopUiTheme.CreateScrollView("RagDocsScroll", col, theme, DesktopUiTheme.InputBg, out v.DocsListContent);
+            LayoutElement docsLe = UiBuilderPrimitives.GetOrAddLayoutElement(docsScroll.gameObject);
             docsLe.preferredHeight = 68f;
             docsLe.minHeight = 56f;
 
             RectTransform qaRow = DesktopUiTheme.CreateRow("RagQaRow", col, 6f, 26f);
-            v.RagQuestionInput = DesktopUiTheme.CreateInputField(
-                "RagQuestionInput", qaRow, theme, "Ask your indexed study docs...", 10f, false, 26f);
-            v.RagAskButton = DesktopUiTheme.CreateButton(
-                "RagAskBtn", qaRow, theme, "Ask", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 10f, 54f, 26f, pill: false, out _);
+            v.RagQuestionInput = DesktopUiTheme.CreateInputField("RagQuestionInput", qaRow, theme, "Ask your indexed study docs...", 10f, false, 26f);
+            v.RagAskButton = DesktopUiTheme.CreateButton("RagAskBtn", qaRow, theme, "Ask", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 54f, 26f, pill: false, out _);
 
-            Image ansCard = DesktopUiTheme.CreatePanel(
-                "RagAnswerCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
-            LayoutElement ansLe = ansCard.gameObject.AddComponent<LayoutElement>();
+            Image ansCard = UiBuilderPrimitives.CreateFeatureCard(
+                "RagAnswerCard", col, theme, DesktopUiTheme.BorderSubtle, spacing: 0f, padH: 8, padV: 4, childForceExpandHeight: true);
+            LayoutElement ansLe = UiBuilderPrimitives.GetOrAddLayoutElement(ansCard.gameObject);
             ansLe.preferredHeight = 64f;
             ansLe.minHeight = 50f;
             ansLe.flexibleHeight = 1f;
-            var ansVlg = ansCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            ansVlg.padding = new RectOffset(8, 8, 4, 4);
-            ansVlg.childForceExpandWidth = true;
-            ansVlg.childForceExpandHeight = true;
-            ansVlg.childControlWidth = true;
-            ansVlg.childControlHeight = true;
 
-            v.RagAnswerText = DesktopUiTheme.CreateText(
+            v.RagAnswerText = UiBuilderPrimitives.CreateWrappedText(
                 "RagAnswerText", ansCard.transform, theme,
                 "Add a PDF, Markdown, text, or code doc for grounded [File §Section] study answers.",
-                10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
-            v.RagAnswerText.enableAutoSizing = true;
-            v.RagAnswerText.fontSizeMin = 8.2f;
-            v.RagAnswerText.fontSizeMax = 10f;
-            v.RagAnswerText.overflowMode = TextOverflowModes.Truncate;
+                10f, DesktopUiTheme.TextPrimary, alignment: TextAlignmentOptions.TopLeft);
+            UiBuilderPrimitives.ConfigureAutoSize(v.RagAnswerText, 8.2f, 10f, truncate: true);
 
-            Image quizCard = DesktopUiTheme.CreatePanel(
-                "RagQuizCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
-                theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: true);
-            quizCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 166f;
-            var qVlg = quizCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            qVlg.padding = new RectOffset(8, 8, 4, 4);
-            qVlg.spacing = 2f;
-            qVlg.childForceExpandWidth = true;
-            qVlg.childForceExpandHeight = false;
-            qVlg.childControlWidth = true;
-            qVlg.childControlHeight = true;
+            BuildStudyQuizCard(col, theme, v);
+            StudioStudyVaultGraphBuilder.BuildVaultGraphSubBody(tabCol, theme, v.VaultGraphView);
+            v.TabRagBody = tabCol.gameObject;
+        }
+
+        private static void BuildStudyQuizCard(Transform col, DesktopUiThemeResources theme, WatchAlongRagModalView v)
+        {
+            Image quizCard = UiBuilderPrimitives.CreateFeatureCard(
+                "RagQuizCard", col, theme, DesktopUiTheme.BorderCyan, spacing: 2f, padH: 8, padV: 4, raycastTarget: true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(quizCard.gameObject).preferredHeight = 166f;
 
             RectTransform quizHdr = DesktopUiTheme.CreateRow("QuizHeader", quizCard.transform, 4f, 22f);
             v.QuizScoreText = DesktopUiTheme.CreateText(
-                "QuizScore", quizHdr, theme, "Score: 0 / 0", 9.0f,
-                DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, tabularNumerals: true);
-            v.QuizScoreText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                "QuizScore", quizHdr, theme, "Score: 0 / 0", 9.0f, DesktopUiTheme.AccentAmber,
+                TextAlignmentOptions.MidlineLeft, FontStyles.Bold, tabularNumerals: true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(v.QuizScoreText.gameObject).flexibleWidth = 1f;
 
             Image duePill = DesktopUiTheme.CreatePanel(
                 "QuizDueBadge", quizHdr, theme.RoundedPanelSprite, new Color(0.06f, 0.11f, 0.21f, 0.92f),
@@ -416,30 +285,19 @@ namespace JoyfulPascal.Desktop.UI
             v.QuizDueBadgeText = DesktopUiTheme.CreateText(
                 "QuizDueBadgeText", duePill.transform, theme, "Due Today: 0", 8.6f,
                 DesktopUiTheme.AccentEmerald, TextAlignmentOptions.Center, FontStyles.Bold, wrap: false, tabularNumerals: true);
-            v.QuizDueBadgeText.enableAutoSizing = true;
-            v.QuizDueBadgeText.fontSizeMin = 7.4f;
-            v.QuizDueBadgeText.fontSizeMax = 8.6f;
-            v.QuizDueBadgeText.overflowMode = TextOverflowModes.Truncate;
+            UiBuilderPrimitives.ConfigureAutoSize(v.QuizDueBadgeText, 7.4f, 8.6f, truncate: true);
             DesktopUiTheme.StretchFill(v.QuizDueBadgeText.rectTransform, 4f, 1f);
 
-            v.QuizMeButton = DesktopUiTheme.CreateButton(
-                "QuizMeBtn", quizHdr, theme, "Quiz Me", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 9.0f, 56f, 20f, pill: true, out _);
-            v.QuizRevealButton = DesktopUiTheme.CreateButton(
-                "QuizRevealBtn", quizHdr, theme, "Reveal", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentRose, 9.0f, 48f, 20f, pill: true, out _);
+            v.QuizMeButton = DesktopUiTheme.CreateButton("QuizMeBtn", quizHdr, theme, "Quiz Me", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.0f, 56f, 20f, pill: true, out _);
+            v.QuizRevealButton = DesktopUiTheme.CreateButton("QuizRevealBtn", quizHdr, theme, "Reveal", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.0f, 48f, 20f, pill: true, out _);
 
-            v.QuizQuestionText = DesktopUiTheme.CreateText(
+            v.QuizQuestionText = UiBuilderPrimitives.CreateWrappedText(
                 "QuizQuestionText", quizCard.transform, theme,
                 "Click Quiz Me to generate a study flashcard from your indexed docs.",
-                9.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
-            v.QuizQuestionText.enableAutoSizing = true;
-            v.QuizQuestionText.fontSizeMin = 8.2f;
-            v.QuizQuestionText.fontSizeMax = 9.5f;
-            v.QuizQuestionText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizQuestionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
+                9.5f, DesktopUiTheme.TextPrimary, alignment: TextAlignmentOptions.TopLeft);
+            UiBuilderPrimitives.ConfigureAutoSize(v.QuizQuestionText, 8.2f, 9.5f, truncate: true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(v.QuizQuestionText.gameObject).preferredHeight = 32f;
 
-            // Optional A/B/C/D multiple-choice grading grid (populated when a quiz card is active)
             var optCol = DesktopUiTheme.CreateColumn("QuizOptionsGrid", quizCard.transform, 2f);
             optCol.gameObject.AddComponent<LayoutElement>().preferredHeight = 40f;
             string[] prefixes = { "A", "B", "C", "D" };
@@ -449,10 +307,9 @@ namespace JoyfulPascal.Desktop.UI
                 for (int c = 0; c < 2; c++)
                 {
                     int idx = row * 2 + c;
-                    Button optBtn = DesktopUiTheme.CreateButton(
+                    Button optBtn = UiBuilderPrimitives.CreateFlexButton(
                         $"QuizOptBtn_{prefixes[idx]}", optRow, theme, $"{prefixes[idx]}: ...",
-                        DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 8.6f, null, 20f, pill: true, out TextMeshProUGUI optLbl);
-                    optBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                        DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 8.6f, 20f, out TextMeshProUGUI optLbl);
                     v.QuizOptionButtons.Add(optBtn);
                     v.QuizOptionLabels.Add(optLbl);
                 }
@@ -460,38 +317,19 @@ namespace JoyfulPascal.Desktop.UI
             v.QuizOptionsGridRoot = optCol.gameObject;
             v.QuizOptionsGridRoot.SetActive(false);
 
-            // FSRS-4.5 spaced-repetition rating bar (Again / Hard / Good / Easy)
             RectTransform fsrsRow = DesktopUiTheme.CreateRow("QuizFsrsRow", quizCard.transform, 4f, 23f);
-            v.QuizRateAgainButton = DesktopUiTheme.CreateButton(
-                "QuizRateAgainBtn", fsrsRow, theme, "Again", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentDanger, 9.0f, null, 22f, pill: true, out _);
-            v.QuizRateAgainButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.QuizRateHardButton = DesktopUiTheme.CreateButton(
-                "QuizRateHardBtn", fsrsRow, theme, "Hard", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentAmber, 9.0f, null, 22f, pill: true, out _);
-            v.QuizRateHardButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.QuizRateGoodButton = DesktopUiTheme.CreateButton(
-                "QuizRateGoodBtn", fsrsRow, theme, "Good", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentEmerald, 9.0f, null, 22f, pill: true, out _);
-            v.QuizRateGoodButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.QuizRateEasyButton = DesktopUiTheme.CreateButton(
-                "QuizRateEasyBtn", fsrsRow, theme, "Easy", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentCyan, 9.0f, null, 22f, pill: true, out _);
-            v.QuizRateEasyButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.QuizRateAgainButton = UiBuilderPrimitives.CreateFlexButton("QuizRateAgainBtn", fsrsRow, theme, "Again", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 9.0f, 22f);
+            v.QuizRateHardButton = UiBuilderPrimitives.CreateFlexButton("QuizRateHardBtn", fsrsRow, theme, "Hard", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.0f, 22f);
+            v.QuizRateGoodButton = UiBuilderPrimitives.CreateFlexButton("QuizRateGoodBtn", fsrsRow, theme, "Good", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 9.0f, 22f);
+            v.QuizRateEasyButton = UiBuilderPrimitives.CreateFlexButton("QuizRateEasyBtn", fsrsRow, theme, "Easy", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.0f, 22f);
             v.QuizReviewAgainButton = v.QuizRateAgainButton;
             v.QuizGotItButton = v.QuizRateGoodButton;
 
-            v.QuizAnswerText = DesktopUiTheme.CreateText(
+            v.QuizAnswerText = UiBuilderPrimitives.CreateWrappedText(
                 "QuizAnswerText", quizCard.transform, theme, string.Empty,
-                9.2f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.TopLeft, FontStyles.Bold, wrap: true);
-            v.QuizAnswerText.enableAutoSizing = true;
-            v.QuizAnswerText.fontSizeMin = 8.0f;
-            v.QuizAnswerText.fontSizeMax = 9.2f;
-            v.QuizAnswerText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizAnswerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 22f;
-
-            StudioStudyVaultGraphBuilder.BuildVaultGraphSubBody(tabCol, theme, v.VaultGraphView);
-            v.TabRagBody = tabCol.gameObject;
+                9.2f, DesktopUiTheme.AccentEmerald, FontStyles.Bold, TextAlignmentOptions.TopLeft);
+            UiBuilderPrimitives.ConfigureAutoSize(v.QuizAnswerText, 8.0f, 9.2f, truncate: true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(v.QuizAnswerText.gameObject).preferredHeight = 22f;
         }
 
         internal static void UpdateQuizScoreAndDueBadge(WatchAlongRagModalView v, int correct, int total, int dueCount)

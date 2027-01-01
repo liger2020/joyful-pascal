@@ -13,7 +13,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Collaborator owned by SettingsDrawerController binding the collapsible
     /// Live Dual-Style Shader Lab (U4) card inside Settings -> Avatar.
     /// </summary>
-    internal sealed class SettingsVisualLabSection
+    internal sealed class SettingsVisualLabSection : IUiSectionController
     {
         private const float PersistDebounceSeconds = 0.15f;
         private readonly DesktopUiControllerContext _ctx;

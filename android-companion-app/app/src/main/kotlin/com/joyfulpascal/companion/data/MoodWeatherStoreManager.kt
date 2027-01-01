@@ -1,11 +1,9 @@
 package com.joyfulpascal.companion.data
 
 import android.content.SharedPreferences
-import androidx.core.content.edit
 import com.joyfulpascal.companion.ai.MoodAtmospherePreset
 import com.joyfulpascal.companion.ai.MoodWeatherSolver
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.math.max
 
@@ -35,34 +33,21 @@ data class MoodWeatherPrefsState(
 }
 
 internal class MoodWeatherStoreManager(
-  private val prefs: SharedPreferences,
-  private val json: Json,
-  private val cryptoManager: CryptoManager,
-  private val repoLock: Any,
-  private val encryptFn: (String) -> String? = cryptoManager::encryptOrNull
+  prefs: SharedPreferences,
+  json: Json,
+  cryptoManager: CryptoManager,
+  repoLock: Any,
+  encryptFn: (String) -> String? = cryptoManager::encryptOrNull,
+  decryptFn: (String) -> String? = EncryptedJsonPrefStore.defaultDecryptFn(cryptoManager)
 ) {
-  fun loadState(): MoodWeatherPrefsState = synchronized(repoLock) {
-    val encrypted = prefs.getString(KEY_MOOD_WEATHER_STATE, null) ?: return@synchronized MoodWeatherPrefsState()
-    runCatching {
-      val decrypted = cryptoManager.decrypt(encrypted)
-      if (cryptoManager.isEncrypted(decrypted) || decrypted.isBlank()) {
-        MoodWeatherPrefsState()
-      } else {
-        json.decodeFromString<MoodWeatherPrefsState>(decrypted).sanitized()
-      }
-    }.getOrElse { e ->
-      safeRepoLogW(TAG, "Failed decoding MoodWeatherPrefsState; returning defaults", e)
-      MoodWeatherPrefsState()
-    }
-  }
+  private val store = EncryptedJsonPrefStore(
+    prefs, json, cryptoManager, repoLock, KEY_MOOD_WEATHER_STATE,
+    MoodWeatherPrefsState.serializer(), TAG, { MoodWeatherPrefsState() }, { it.sanitized() },
+    encryptFn, decryptFn
+  )
 
-  fun saveState(state: MoodWeatherPrefsState): MoodWeatherPrefsState = synchronized(repoLock) {
-    val safe = state.sanitized()
-    val encrypted = encryptFn(json.encodeToString(safe))
-      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for MoodWeatherPrefsState; refusing plaintext write.")
-    prefs.edit { putString(KEY_MOOD_WEATHER_STATE, encrypted) }
-    safe
-  }
+  fun loadState(): MoodWeatherPrefsState = store.load()
+  fun saveState(state: MoodWeatherPrefsState): MoodWeatherPrefsState = store.save(state)
 
   companion object {
     private const val TAG = "MoodWeatherStoreManager"

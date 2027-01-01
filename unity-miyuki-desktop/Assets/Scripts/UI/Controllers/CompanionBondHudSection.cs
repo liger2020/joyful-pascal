@@ -15,7 +15,7 @@ namespace JoyfulPascal.Desktop.UI
     /// routine slots or launch unlocked Bond Story episodes, and cleanly hides during
     /// Option 1 Visible-Hands ASMR, Zen mode, Cinema HUD hide, and Overlay mode.
     /// </summary>
-    internal sealed class CompanionBondHudSection
+    internal sealed class CompanionBondHudSection : IUiSectionController
     {
         private DesktopUiControllerContext _ctx;
         private string _lastRenderedSummary = string.Empty;

@@ -14,7 +14,7 @@ import com.joyfulpascal.companion.sync.LanPairedPeerStoreManager
 import com.joyfulpascal.companion.sync.LanSyncMergeEngine
 import com.joyfulpascal.companion.sync.PairedLanPeerRecord
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
-import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
+import com.joyfulpascal.companion.widget.MiyukiWidgetActions
 import com.joyfulpascal.companion.widget.WidgetCompanionSummary
 import com.joyfulpascal.companion.widget.WidgetSummaryCache
 import java.io.ByteArrayOutputStream
@@ -216,10 +216,10 @@ class LanMeshAndGlanceU18AndroidTest {
 
     // 2. Interactive Glance + Quick Widget action tokens & WearOS tile contract
     for (valid in listOf("chat", "voice", "soundscape", "photo_diary", "pomodoro_toggle", "study_flashcard", "lan_sync_now")) {
-      assertEquals(valid, MiyukiQuickWidgetProvider.sanitizeWidgetAction(valid))
+      assertEquals(valid, MiyukiWidgetActions.sanitizeWidgetAction(valid))
     }
-    assertNull(MiyukiQuickWidgetProvider.sanitizeWidgetAction("../admin"))
-    assertNull(MiyukiQuickWidgetProvider.sanitizeWidgetAction("delete_all"))
+    assertNull(MiyukiWidgetActions.sanitizeWidgetAction("../admin"))
+    assertNull(MiyukiWidgetActions.sanitizeWidgetAction("delete_all"))
 
     val tileJson = WidgetSummaryCache.toWearTileSummaryJson(
       WidgetCompanionSummary(companionName = "Miyuki", mood = "Joyful", focusMinutes = 50, dueCardCount = 3, lanMeshStatus = "Mesh (1)")

@@ -95,6 +95,8 @@ namespace JoyfulPascal.Desktop.UI
         }
         public void Dispose()
         {
+            _aiSection?.Dispose();
+            _aiSection = null;
             _longevitySection?.Dispose();
             _longevitySection = null;
             _lanternSection?.Dispose();

@@ -93,10 +93,8 @@ dependencies {
 
   // Jetpack Compose UI & Material 3
   implementation(libs.androidx.compose.ui)
-  implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material.icons.extended)
-  debugImplementation(libs.androidx.compose.ui.tooling)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
 
   // WebViewAssetLoader for offline 60-120Hz Three.js + @pixiv/three-vrm 3D Viewport
@@ -105,7 +103,6 @@ dependencies {
   // U18: Wi-Fi-only Background LAN CRDT Mesh Sync & Interactive Jetpack Glance Home-Screen Widgets
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.glance.appwidget)
-  implementation(libs.androidx.glance.material3)
 
   // Opt-In Unity 6 ARM64 Vulkan URP Unity-as-a-Library module (enabled only via -PmiyukiEnableUnity=true)
   if (miyukiUnityEnabled) {
@@ -121,10 +118,7 @@ dependencies {
   // Tests
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation(libs.androidx.work.testing)
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-  androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
-  androidTestImplementation(libs.androidx.test.espresso.core)
 }

@@ -195,7 +195,7 @@ private fun MiyukiGlanceWidgetContent(
         text = if (cardFlipped) "Study" else "Flip",
         onClick = if (cardFlipped) {
           actionStartActivity(
-            MiyukiQuickWidgetProvider.buildActionIntent(context, MiyukiQuickWidgetProvider.ACTION_STUDY_FLASHCARD)
+            MiyukiWidgetActions.buildActionIntent(context, MiyukiWidgetActions.ACTION_STUDY_FLASHCARD)
           )
         } else {
           actionRunCallback<GlanceFlipCardAction>()
@@ -210,7 +210,7 @@ private fun MiyukiGlanceWidgetContent(
       Button(
         text = "Voice",
         onClick = actionStartActivity(
-          MiyukiQuickWidgetProvider.buildActionIntent(context, MiyukiQuickWidgetProvider.ACTION_VOICE)
+          MiyukiWidgetActions.buildActionIntent(context, MiyukiWidgetActions.ACTION_VOICE)
         ),
         colors = ButtonDefaults.buttonColors(
           backgroundColor = ColorProvider(Color(0xFF3D2246)),
@@ -222,7 +222,7 @@ private fun MiyukiGlanceWidgetContent(
       Button(
         text = "Sync",
         onClick = actionStartActivity(
-          MiyukiQuickWidgetProvider.buildActionIntent(context, MiyukiQuickWidgetProvider.ACTION_LAN_SYNC_NOW)
+          MiyukiWidgetActions.buildActionIntent(context, MiyukiWidgetActions.ACTION_LAN_SYNC_NOW)
         ),
         colors = ButtonDefaults.buttonColors(
           backgroundColor = ColorProvider(Color(0xFF193C32)),

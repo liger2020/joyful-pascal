@@ -12,7 +12,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Mood Weather Engine card (opt-in Auto toggle, permanent 1-click Lock Stage override,
     /// 6 atmosphere preview chips, intensity slider, and glass-box Stage Reason badge).
     /// </summary>
-    internal sealed class EnvironmentMoodWeatherSection
+    internal sealed class EnvironmentMoodWeatherSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private readonly Action _onSyncParentButtons;

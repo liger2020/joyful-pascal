@@ -175,7 +175,6 @@ data class ConcertRemoteAckSnapshot(
 object LiveConcertSolver {
   const val MIN_DMX_PULSE_INTERVAL_SEC = 0.10
   const val MAX_REMOTE_COMMAND_JSON_BYTES = 4 * 1024
-  const val MAX_REMOTE_COMMANDS_PER_SECOND = 5
   const val MIN_KELVIN = 2200
   const val MAX_KELVIN = 5000
   const val MIN_DMX_BRIGHTNESS = 0.15f

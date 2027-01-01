@@ -24,9 +24,7 @@ import json
 import math
 import os
 import shutil
-import struct
 import sys
-import zlib
 
 import bmesh
 import bpy
@@ -37,6 +35,18 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 import desk_constants as dc  # noqa: E402
+from stage_art_utils import (  # noqa: E402
+    add_curved_tube_u,
+    add_cylinder_u,
+    add_lathe_u,
+    add_quad_u,
+    b2u,
+    clear_scene,
+    create_mesh_obj as _sau_create_mesh_obj,
+    orient_face_normal_bl,
+    save_png_numpy as save_rgb_png_numpy,
+    u2b,
+)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ART_DIR = os.path.join(REPO_ROOT, "unity-miyuki-desktop", "Assets", "Art", "MellowArt")
@@ -50,23 +60,6 @@ OUT_PATHS = [
 ]
 
 
-def save_rgb_png_numpy(path: str, arr_u8: np.ndarray) -> str:
-    """Fast pure-Python + zlib PNG encoder (no PIL dependency inside Blender)."""
-    h, w, _ = arr_u8.shape
-    rows = [b"\x00" + arr_u8[y].tobytes() for y in range(h)]
-    raw = b"".join(rows)
-
-    def chunk(tag, payload):
-        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
-    idat = zlib.compress(raw, level=5)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
-    return path
-
-
 def load_image_rgb_numpy(path: str, w: int, h: int) -> np.ndarray:
     """Loads an image via Blender bpy.data.images, scales to (w, h), and returns flipped float32 RGB array."""
     img = bpy.data.images.load(path)
@@ -75,28 +68,6 @@ def load_image_rgb_numpy(path: str, w: int, h: int) -> np.ndarray:
     rgb = np.flipud(px[:, :, :3]) * 255.0
     bpy.data.images.remove(img)
     return np.clip(rgb, 0, 255).astype(np.float32)
-
-
-def u2b(x_u: float, y_u: float, z_u: float) -> Vector:
-    """Converts Unity target coordinates (X right/left, Y up, Z toward camera) to Blender (X, Y, Z)."""
-    return Vector((-x_u, -z_u, y_u))
-
-
-def b2u(v_bl: Vector) -> Vector:
-    return Vector((-v_bl.x, v_bl.z, -v_bl.y))
-
-
-def clear_scene():
-    for o in list(bpy.data.objects):
-        bpy.data.objects.remove(o, do_unlink=True)
-    for m in list(bpy.data.meshes):
-        bpy.data.meshes.remove(m)
-    for mat in list(bpy.data.materials):
-        bpy.data.materials.remove(mat)
-    for lgt in list(bpy.data.lights):
-        bpy.data.lights.remove(lgt)
-    for img in list(bpy.data.images):
-        bpy.data.images.remove(img)
 
 
 def generate_prop_atlases() -> dict[str, str]:
@@ -331,101 +302,6 @@ def add_beveled_book_u(bm, uv_layer, col_layer, cover_mat_idx: int, page_mat_idx
     )
 
 
-def add_cylinder_u(bm, uv_layer, mat_idx: int, base_u: Vector, r_bot: float, r_top: float, height: float,
-                   segs: int = 24, radial_top_uv: bool = False, cap_ends: bool = True, col_layer=None, outline_alpha: float = 1.0):
-    b_pos = u2b(base_u.x, base_u.y + height * 0.5, base_u.z)
-    ret = bmesh.ops.create_cone(
-        bm, cap_ends=cap_ends, cap_tris=False, segments=segs,
-        radius1=r_bot, radius2=r_top, depth=height,
-        matrix=Matrix.Translation(b_pos),
-    )
-    verts = ret["verts"]
-    for f in {f for v in verts for f in v.link_faces}:
-        f.material_index = mat_idx
-        f.smooth = True
-        for loop in f.loops:
-            co = loop.vert.co
-            if radial_top_uv:
-                u = 0.5 + (co.x - b_pos.x) / max(0.01, 2.0 * max(r_bot, r_top))
-                v = 0.5 + (co.y - b_pos.y) / max(0.01, 2.0 * max(r_bot, r_top))
-                loop[uv_layer].uv = (u, v)
-            else:
-                loop[uv_layer].uv = (
-                    0.5 + (co.x - b_pos.x) / max(0.01, 2.0 * max(r_bot, r_top)),
-                    (co.z - (b_pos.z - height * 0.5)) / max(0.01, height),
-                )
-            if col_layer is not None:
-                loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
-
-
-def add_lathe_u(bm, uv_layer, mat_idx: int, base_u: Vector, profile_ry: list[tuple[float, float]],
-                segs: int = 48, col_layer=None, outline_alpha: float = 1.0, radial_cap_uv: bool = False,
-                cap_bottom: bool = True, cap_top: bool = True):
-    """Revolves a smooth radial profile [(radius, y_offset), ...] around vertical axis at base_u."""
-    rings = []
-    max_r = max(1e-4, max(r for r, _ in profile_ry))
-    for r, dy in profile_ry:
-        ring = []
-        for s in range(segs):
-            ang = s * (2.0 * math.pi / segs)
-            p_u = Vector((base_u.x + math.cos(ang) * r, base_u.y + dy, base_u.z + math.sin(ang) * r))
-            ring.append(bm.verts.new(u2b(p_u.x, p_u.y, p_u.z)))
-        rings.append(ring)
-
-    created_faces = []
-    n_rings = len(rings)
-    for ri in range(n_rings - 1):
-        v0_uv = ri / max(1, n_rings - 1)
-        v1_uv = (ri + 1) / max(1, n_rings - 1)
-        for s in range(segs):
-            sn = (s + 1) % segs
-            face = bm.faces.new([rings[ri][s], rings[ri + 1][s], rings[ri + 1][sn], rings[ri][sn]])
-            face.material_index = mat_idx
-            face.smooth = True
-            uvs = [(s / segs, v0_uv), (s / segs, v1_uv), ((s + 1) / segs, v1_uv), ((s + 1) / segs, v0_uv)]
-            for li, loop in enumerate(face.loops):
-                loop[uv_layer].uv = uvs[li]
-                if col_layer is not None:
-                    loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
-            created_faces.append(face)
-
-    if cap_bottom and profile_ry[0][0] > 1e-4:
-        bot = bm.faces.new(rings[0])
-        bot.material_index = mat_idx
-        bot.smooth = False
-        for loop in bot.loops:
-            if radial_cap_uv:
-                pu = b2u(loop.vert.co)
-                loop[uv_layer].uv = (0.5 + (pu.x - base_u.x) / (2.0 * max_r), 0.5 + (pu.z - base_u.z) / (2.0 * max_r))
-            else:
-                loop[uv_layer].uv = (0.5, 0.0)
-            if col_layer is not None:
-                loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
-        created_faces.append(bot)
-    if cap_top and profile_ry[-1][0] > 1e-4:
-        top = bm.faces.new(list(reversed(rings[-1])))
-        top.material_index = mat_idx
-        top.smooth = True
-        for loop in top.loops:
-            if radial_cap_uv:
-                pu = b2u(loop.vert.co)
-                loop[uv_layer].uv = (0.5 + (pu.x - base_u.x) / (2.0 * max_r), 0.5 + (pu.z - base_u.z) / (2.0 * max_r))
-            else:
-                loop[uv_layer].uv = (0.5, 1.0)
-            if col_layer is not None:
-                loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
-        created_faces.append(top)
-
-    if created_faces:
-        bmesh.ops.recalc_face_normals(bm, faces=created_faces)
-
-
-def orient_face_normal_bl(face, desired_dir_bl: Vector):
-    face.normal_update()
-    if face.normal.dot(desired_dir_bl) < 0.0:
-        face.normal_flip()
-
-
 def eval_catmull_rom(pts: list[Vector], subdivisions: int) -> list[Vector]:
     if len(pts) < 2:
         return pts
@@ -445,68 +321,6 @@ def eval_catmull_rom(pts: list[Vector], subdivisions: int) -> list[Vector]:
             )
             out.append(pt)
     return out
-
-
-def add_curved_tube_u(
-    bm, uv_layer, mat_idx: int, points_u: list[Vector], radii: list[float],
-    segs: int = 16, cap_end: bool = False, uv_box=(0.0, 0.0, 1.0, 1.0),
-    col_layer=None, outline_alpha: float = 1.0,
-):
-    """Sweeps a smooth circular cross-section along an organic 3D curve with outward-facing normals."""
-    rings = []
-    for i, pt_u in enumerate(points_u):
-        if i == 0:
-            tan_u = (points_u[1] - points_u[0]).normalized()
-        elif i == len(points_u) - 1:
-            tan_u = (points_u[-1] - points_u[-2]).normalized()
-        else:
-            tan_u = (points_u[i + 1] - points_u[i - 1]).normalized()
-        up_ref = Vector((0, 0, 1)) if abs(tan_u.z) < 0.92 else Vector((1, 0, 0))
-        binorm_u = tan_u.cross(up_ref).normalized()
-        norm_u = binorm_u.cross(tan_u).normalized()
-        r = radii[i]
-        ring = []
-        for s in range(segs):
-            ang = s * (2.0 * math.pi / segs)
-            p_u = pt_u + (norm_u * math.cos(ang) + binorm_u * math.sin(ang)) * r
-            ring.append(bm.verts.new(u2b(p_u.x, p_u.y, p_u.z)))
-        rings.append(ring)
-
-    u0, v0_box, u1, v1_box = uv_box
-    u_mid = 0.5 * (u0 + u1)
-    v_mid = 0.5 * (v0_box + v1_box)
-    created_faces = []
-    for i in range(len(rings) - 1):
-        t0 = i / max(1, len(rings) - 1)
-        t1 = (i + 1) / max(1, len(rings) - 1)
-        va = v0_box + t0 * (v1_box - v0_box)
-        vb = v0_box + t1 * (v1_box - v0_box)
-        for s in range(segs):
-            sn = (s + 1) % segs
-            ua = u0 + (s / segs) * (u1 - u0)
-            ub = u0 + ((s + 1) / segs) * (u1 - u0)
-            f = bm.faces.new([rings[i][s], rings[i + 1][s], rings[i + 1][sn], rings[i][sn]])
-            f.material_index = mat_idx
-            f.smooth = True
-            uvs = [(ua, va), (ua, vb), (ub, vb), (ub, va)]
-            for li, loop in enumerate(f.loops):
-                loop[uv_layer].uv = uvs[li]
-                if col_layer is not None:
-                    loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
-            created_faces.append(f)
-    if cap_end and len(rings) > 0:
-        for ring_verts in (rings[0], list(reversed(rings[-1]))):
-            fc = bm.faces.new(ring_verts)
-            fc.material_index = mat_idx
-            fc.smooth = True
-            for loop in fc.loops:
-                loop[uv_layer].uv = (u_mid, v_mid)
-                if col_layer is not None:
-                    loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
-            created_faces.append(fc)
-
-    if created_faces:
-        bmesh.ops.recalc_face_normals(bm, faces=created_faces)
 
 
 def add_sphere_u(bm, uv_layer, mat_idx: int, center_u: Vector, radii_u: Vector, subdiv: int = 3,
@@ -605,33 +419,8 @@ def add_solid_arched_leaf_u(bm, uv_layer, col_layer, mat_idx: int, root_u: Vecto
     bmesh.ops.recalc_face_normals(bm, faces=created)
 
 
-def add_quad_u(bm, uv_layer, mat_idx: int, v0_u: Vector, v1_u: Vector, v2_u: Vector, v3_u: Vector,
-               uv_min=(0.0, 0.0), uv_max=(1.0, 1.0), col_layer=None, outline_alpha: float = 1.0):
-    vs = [bm.verts.new(u2b(p.x, p.y, p.z)) for p in (v0_u, v1_u, v2_u, v3_u)]
-    f = bm.faces.new(vs)
-    f.material_index = mat_idx
-    f.smooth = False
-    uvs = [(uv_min[0], uv_min[1]), (uv_max[0], uv_min[1]), (uv_max[0], uv_max[1]), (uv_min[0], uv_max[1])]
-    for li, loop in enumerate(f.loops):
-        loop[uv_layer].uv = uvs[li]
-        if col_layer is not None:
-            loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
-    return f
-
-
 def create_mesh_obj(name: str, bm, materials: list, parent=None, loc_u: Vector | None = None):
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    obj = bpy.data.objects.new(name, mesh)
-    bpy.context.collection.objects.link(obj)
-    for m in materials:
-        obj.data.materials.append(m)
-    if parent is not None:
-        obj.parent = parent
-    if loc_u is not None:
-        obj.location = u2b(loc_u.x, loc_u.y, loc_u.z)
-    return obj
+    return _sau_create_mesh_obj(name, bm, materials, parent=parent, loc_u=loc_u, recalc_normals=False, triangulate=False)
 
 
 def build_voxel_welded_plushie(mat_plush_atlas, mat_plush_mint, stage_root):
@@ -1456,14 +1245,14 @@ def build_stage():
     uv = bm.loops.layers.uv.verify()
     col = ensure_color_layer(bm)
     # Walls (inward normals) + ceiling
-    add_quad_u(bm, uv, 0, Vector((2.5, 0.0, -2.20)), Vector((-2.5, 0.0, -2.20)), Vector((-2.5, 0.82, -2.20)), Vector((2.5, 0.82, -2.20)), (0, 0), (1.0, 0.32), col, 0.0)
-    add_quad_u(bm, uv, 0, Vector((2.5, 2.38, -2.20)), Vector((-2.5, 2.38, -2.20)), Vector((-2.5, 2.72, -2.20)), Vector((2.5, 2.72, -2.20)), (0, 0), (1.0, 0.25), col, 0.0)
-    add_quad_u(bm, uv, 0, Vector((-1.16, 0.82, -2.20)), Vector((-2.5, 0.82, -2.20)), Vector((-2.5, 2.38, -2.20)), Vector((-1.16, 2.38, -2.20)), (0, 0), (0.6, 0.55), col, 0.0)
-    add_quad_u(bm, uv, 0, Vector((2.5, 0.82, -2.20)), Vector((1.16, 0.82, -2.20)), Vector((1.16, 2.38, -2.20)), Vector((2.5, 2.38, -2.20)), (0, 0), (0.6, 0.55), col, 0.0)
-    add_quad_u(bm, uv, 0, Vector((-2.48, 0.0, -2.20)), Vector((-2.48, 0.0, 2.5)), Vector((-2.48, 2.72, 2.5)), Vector((-2.48, 2.72, -2.20)), (0, 0), (1.0, 1.0), col, 0.0)
-    add_quad_u(bm, uv, 0, Vector((2.48, 0.0, 2.5)), Vector((2.48, 0.0, -2.20)), Vector((2.48, 2.72, -2.20)), Vector((2.48, 2.72, 2.5)), (0, 0), (1.0, 1.0), col, 0.0)
+    add_quad_u(bm, uv, 0, Vector((2.5, 0.0, -2.20)), Vector((-2.5, 0.0, -2.20)), Vector((-2.5, 0.82, -2.20)), Vector((2.5, 0.82, -2.20)), uv_min=(0, 0), uv_max=(1.0, 0.32), col_layer=col, outline_alpha=0.0)
+    add_quad_u(bm, uv, 0, Vector((2.5, 2.38, -2.20)), Vector((-2.5, 2.38, -2.20)), Vector((-2.5, 2.72, -2.20)), Vector((2.5, 2.72, -2.20)), uv_min=(0, 0), uv_max=(1.0, 0.25), col_layer=col, outline_alpha=0.0)
+    add_quad_u(bm, uv, 0, Vector((-1.16, 0.82, -2.20)), Vector((-2.5, 0.82, -2.20)), Vector((-2.5, 2.38, -2.20)), Vector((-1.16, 2.38, -2.20)), uv_min=(0, 0), uv_max=(0.6, 0.55), col_layer=col, outline_alpha=0.0)
+    add_quad_u(bm, uv, 0, Vector((2.5, 0.82, -2.20)), Vector((1.16, 0.82, -2.20)), Vector((1.16, 2.38, -2.20)), Vector((2.5, 2.38, -2.20)), uv_min=(0, 0), uv_max=(0.6, 0.55), col_layer=col, outline_alpha=0.0)
+    add_quad_u(bm, uv, 0, Vector((-2.48, 0.0, -2.20)), Vector((-2.48, 0.0, 2.5)), Vector((-2.48, 2.72, 2.5)), Vector((-2.48, 2.72, -2.20)), uv_min=(0, 0), uv_max=(1.0, 1.0), col_layer=col, outline_alpha=0.0)
+    add_quad_u(bm, uv, 0, Vector((2.48, 0.0, 2.5)), Vector((2.48, 0.0, -2.20)), Vector((2.48, 2.72, -2.20)), Vector((2.48, 2.72, 2.5)), uv_min=(0, 0), uv_max=(1.0, 1.0), col_layer=col, outline_alpha=0.0)
     # Ceiling (faces downward)
-    add_quad_u(bm, uv, 4, Vector((-2.50, 2.70, -2.20)), Vector((2.50, 2.70, -2.20)), Vector((2.50, 2.70, 2.50)), Vector((-2.50, 2.70, 2.50)), (0, 0), (1.0, 1.0), col, 0.0)
+    add_quad_u(bm, uv, 4, Vector((-2.50, 2.70, -2.20)), Vector((2.50, 2.70, -2.20)), Vector((2.50, 2.70, 2.50)), Vector((-2.50, 2.70, 2.50)), uv_min=(0, 0), uv_max=(1.0, 1.0), col_layer=col, outline_alpha=0.0)
 
     # Cream Wood Baseboards (back + side walls)
     add_uv_box(bm, uv, 4, Vector((-2.48, 0.0, -2.20)), Vector((2.48, 0.11, -2.165)), bevel_width=0.004, col_layer=col, outline_alpha=0.35, bevel_outline_alpha=0.18)
@@ -1514,7 +1303,7 @@ def build_stage():
             Vector((fx0 + 0.026, fy0 + 0.026, -2.152)),
             Vector((fx0 + 0.026, fy1 - 0.026, -2.152)),
             Vector((fx1 - 0.026, fy1 - 0.026, -2.152)),
-            (u0_p, 0.02), (u1_p, 0.98), col_layer=col, outline_alpha=0.0,
+            uv_min=(u0_p, 0.02), uv_max=(u1_p, 0.98), col_layer=col, outline_alpha=0.0,
         )
 
     arch_obj = create_mesh_obj("Room_Architecture", bm, [mat_wall, mat_brass, mat_oak, mat_art_print, mat_trim], stage_root)
@@ -1692,7 +1481,7 @@ def build_stage():
             Vector((sx_c + 0.34 + hw, 0.72, -0.35)),
             Vector((sx_c + hw * 0.85, 2.25, -2.14)),
             Vector((sx_c - hw * 0.85, 2.25, -2.14)),
-            (0.0, 0.0), (1.0, 1.0), col_layer=col, outline_alpha=0.0,
+            uv_min=(0.0, 0.0), uv_max=(1.0, 1.0), col_layer=col, outline_alpha=0.0,
         )
     shafts_obj = create_mesh_obj("WindowLightShafts_Desk", bm, [mat_win_shaft], stage_root)
 
@@ -1991,7 +1780,7 @@ def build_stage():
             Vector((x0_l, arch0, 0.076)),
             Vector((x0_l, arch0, -0.076)),
             Vector((x1_l, arch1, -0.076)),
-            (1.0 - tx1, 0.02), (1.0 - tx0, 0.98), col_layer=col, outline_alpha=0.20,
+            uv_min=(1.0 - tx1, 0.02), uv_max=(1.0 - tx0, 0.98), col_layer=col, outline_alpha=0.20,
         )
     # Side page thickness block
     add_uv_box(bm, uv, 1, Vector((-0.108, 0.003, -0.076)), Vector((0.108, 0.009, 0.076)), bevel_width=0.001, col_layer=col, outline_alpha=0.30)

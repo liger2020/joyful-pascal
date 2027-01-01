@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
 import { notifyAndroid } from './expressions.js';
+import { clamp } from './mathAndDisposeUtils.js';
 
 export const MAX_MOBILE_SPLATS = 200000;
 const SPLAT_RECORD_BYTES = 32;
@@ -307,7 +308,7 @@ function roundToEven(val) {
 
 export function setGaussianSplatDepthOcclusion(enabled, softness = 0.06) {
   sortState.depthOcclusionEnabled = Boolean(enabled);
-  const safeSoft = clampFinite(Number(softness), 0.005, 0.5, 0.06);
+  const safeSoft = clamp(Number(softness), 0.005, 0.5, 0.06);
   if (sortState.material) {
     sortState.material.depthTest = sortState.depthOcclusionEnabled;
     sortState.material.uniforms.uDepthOcclusionEnabled.value = sortState.depthOcclusionEnabled ? 1.0 : 0.0;
@@ -419,11 +420,6 @@ export function evaluateShL3Rgb(dcRgb, shBytes48, viewDir, shDegree) {
     Math.max(0, Math.min(1, g)),
     Math.max(0, Math.min(1, b)),
   ];
-}
-
-function clampFinite(v, minV, maxV, fallback) {
-  if (!Number.isFinite(v)) return fallback;
-  return v < minV ? minV : (v > maxV ? maxV : v);
 }
 
 function normalizeQuat(rx, ry, rz, rw, out, offset) {
@@ -540,9 +536,9 @@ export function parseSplatBuffer(arrayBuffer) {
     positions[o3 + 1] = py;
     positions[o3 + 2] = pz;
 
-    scales[o3] = clampFinite(view.getFloat32(off + 12, true), MIN_SCALE, MAX_SCALE, 0.04);
-    scales[o3 + 1] = clampFinite(view.getFloat32(off + 16, true), MIN_SCALE, MAX_SCALE, 0.04);
-    scales[o3 + 2] = clampFinite(view.getFloat32(off + 20, true), MIN_SCALE, MAX_SCALE, 0.04);
+    scales[o3] = clamp(view.getFloat32(off + 12, true), MIN_SCALE, MAX_SCALE, 0.04);
+    scales[o3 + 1] = clamp(view.getFloat32(off + 16, true), MIN_SCALE, MAX_SCALE, 0.04);
+    scales[o3 + 2] = clamp(view.getFloat32(off + 20, true), MIN_SCALE, MAX_SCALE, 0.04);
 
     colors[o4] = bytes[off + 24] / 255.0;
     colors[o4 + 1] = bytes[off + 25] / 255.0;
@@ -754,7 +750,7 @@ export function parsePlyBuffer(arrayBuffer) {
 
     let alpha = 0.90;
     if (hasOpacity) {
-      const rawOp = clampFinite(readPlyScalar(view, recOff + propMap.opacity.offset, propMap.opacity.type), -20, 20, 0);
+      const rawOp = clamp(readPlyScalar(view, recOff + propMap.opacity.offset, propMap.opacity.type), -20, 20, 0);
       alpha = 1.0 / (1.0 + Math.exp(-rawOp));
     }
     if (alpha <= 0.002) continue;
@@ -766,12 +762,12 @@ export function parsePlyBuffer(arrayBuffer) {
     positions[o3 + 2] = pz;
 
     if (hasScale) {
-      const s0 = Math.exp(clampFinite(readPlyScalar(view, recOff + propMap.scale_0.offset, propMap.scale_0.type), -10, 3, -3));
-      const s1 = Math.exp(clampFinite(readPlyScalar(view, recOff + propMap.scale_1.offset, propMap.scale_1.type), -10, 3, -3));
-      const s2 = Math.exp(clampFinite(readPlyScalar(view, recOff + propMap.scale_2.offset, propMap.scale_2.type), -10, 3, -3));
-      scales[o3] = clampFinite(s0, MIN_SCALE, MAX_SCALE, 0.04);
-      scales[o3 + 1] = clampFinite(s1, MIN_SCALE, MAX_SCALE, 0.04);
-      scales[o3 + 2] = clampFinite(s2, MIN_SCALE, MAX_SCALE, 0.04);
+      const s0 = Math.exp(clamp(readPlyScalar(view, recOff + propMap.scale_0.offset, propMap.scale_0.type), -10, 3, -3));
+      const s1 = Math.exp(clamp(readPlyScalar(view, recOff + propMap.scale_1.offset, propMap.scale_1.type), -10, 3, -3));
+      const s2 = Math.exp(clamp(readPlyScalar(view, recOff + propMap.scale_2.offset, propMap.scale_2.type), -10, 3, -3));
+      scales[o3] = clamp(s0, MIN_SCALE, MAX_SCALE, 0.04);
+      scales[o3 + 1] = clamp(s1, MIN_SCALE, MAX_SCALE, 0.04);
+      scales[o3 + 2] = clamp(s2, MIN_SCALE, MAX_SCALE, 0.04);
     } else {
       scales[o3] = 0.04;
       scales[o3 + 1] = 0.04;
@@ -795,14 +791,14 @@ export function parsePlyBuffer(arrayBuffer) {
     let g = 0.72;
     let b = 0.76;
     if (hasShDc) {
-      r = clampFinite(0.5 + SH_C0 * readPlyScalar(view, recOff + propMap.f_dc_0.offset, propMap.f_dc_0.type), 0, 1, 0.5);
-      g = clampFinite(0.5 + SH_C0 * readPlyScalar(view, recOff + propMap.f_dc_1.offset, propMap.f_dc_1.type), 0, 1, 0.5);
-      b = clampFinite(0.5 + SH_C0 * readPlyScalar(view, recOff + propMap.f_dc_2.offset, propMap.f_dc_2.type), 0, 1, 0.5);
+      r = clamp(0.5 + SH_C0 * readPlyScalar(view, recOff + propMap.f_dc_0.offset, propMap.f_dc_0.type), 0, 1, 0.5);
+      g = clamp(0.5 + SH_C0 * readPlyScalar(view, recOff + propMap.f_dc_1.offset, propMap.f_dc_1.type), 0, 1, 0.5);
+      b = clamp(0.5 + SH_C0 * readPlyScalar(view, recOff + propMap.f_dc_2.offset, propMap.f_dc_2.type), 0, 1, 0.5);
     } else if (hasRgb) {
       const scaleCol = (propMap.red.type === 'uchar' || propMap.red.type === 'uint8') ? (1.0 / 255.0) : 1.0;
-      r = clampFinite(readPlyScalar(view, recOff + propMap.red.offset, propMap.red.type) * scaleCol, 0, 1, 0.5);
-      g = clampFinite(readPlyScalar(view, recOff + propMap.green.offset, propMap.green.type) * scaleCol, 0, 1, 0.5);
-      b = clampFinite(readPlyScalar(view, recOff + propMap.blue.offset, propMap.blue.type) * scaleCol, 0, 1, 0.5);
+      r = clamp(readPlyScalar(view, recOff + propMap.red.offset, propMap.red.type) * scaleCol, 0, 1, 0.5);
+      g = clamp(readPlyScalar(view, recOff + propMap.green.offset, propMap.green.type) * scaleCol, 0, 1, 0.5);
+      b = clamp(readPlyScalar(view, recOff + propMap.blue.offset, propMap.blue.type) * scaleCol, 0, 1, 0.5);
     }
 
     colors[o4] = r;
@@ -1954,8 +1950,8 @@ async function parseGltfGaussianSplatDocument(gltf, binChunk) {
     if (opAcc) {
       const rawOp = readGltfComponent(opAcc, i, 0);
       alpha = opacityIsLogit
-        ? 1.0 / (1.0 + Math.exp(-clampFinite(rawOp, -20, 20, 0)))
-        : clampFinite(rawOp, 0, 1, 0.5);
+        ? 1.0 / (1.0 + Math.exp(-clamp(rawOp, -20, 20, 0)))
+        : clamp(rawOp, 0, 1, 0.5);
     }
     if (alpha <= 0.002) continue;
 
@@ -1966,9 +1962,9 @@ async function parseGltfGaussianSplatDocument(gltf, binChunk) {
     positions[o3 + 2] = pz;
 
     if (scaleAcc) {
-      scales[o3] = clampFinite(Math.exp(clampFinite(readGltfComponent(scaleAcc, i, 0), -10, 3, -3)), MIN_SCALE, MAX_SCALE, 0.04);
-      scales[o3 + 1] = clampFinite(Math.exp(clampFinite(readGltfComponent(scaleAcc, i, 1), -10, 3, -3)), MIN_SCALE, MAX_SCALE, 0.04);
-      scales[o3 + 2] = clampFinite(Math.exp(clampFinite(readGltfComponent(scaleAcc, i, 2), -10, 3, -3)), MIN_SCALE, MAX_SCALE, 0.04);
+      scales[o3] = clamp(Math.exp(clamp(readGltfComponent(scaleAcc, i, 0), -10, 3, -3)), MIN_SCALE, MAX_SCALE, 0.04);
+      scales[o3 + 1] = clamp(Math.exp(clamp(readGltfComponent(scaleAcc, i, 1), -10, 3, -3)), MIN_SCALE, MAX_SCALE, 0.04);
+      scales[o3 + 2] = clamp(Math.exp(clamp(readGltfComponent(scaleAcc, i, 2), -10, 3, -3)), MIN_SCALE, MAX_SCALE, 0.04);
     } else {
       scales[o3] = 0.04; scales[o3 + 1] = 0.04; scales[o3 + 2] = 0.04;
     }
@@ -1987,9 +1983,9 @@ async function parseGltfGaussianSplatDocument(gltf, binChunk) {
     }
 
     if (dcAcc) {
-      colors[o4] = clampFinite(0.5 + SH_C0 * readGltfComponent(dcAcc, i, 0), 0, 1, 0.5);
-      colors[o4 + 1] = clampFinite(0.5 + SH_C0 * readGltfComponent(dcAcc, i, 1), 0, 1, 0.5);
-      colors[o4 + 2] = clampFinite(0.5 + SH_C0 * readGltfComponent(dcAcc, i, 2), 0, 1, 0.5);
+      colors[o4] = clamp(0.5 + SH_C0 * readGltfComponent(dcAcc, i, 0), 0, 1, 0.5);
+      colors[o4 + 1] = clamp(0.5 + SH_C0 * readGltfComponent(dcAcc, i, 1), 0, 1, 0.5);
+      colors[o4 + 2] = clamp(0.5 + SH_C0 * readGltfComponent(dcAcc, i, 2), 0, 1, 0.5);
     } else {
       colors[o4] = 0.72; colors[o4 + 1] = 0.72; colors[o4 + 2] = 0.76;
     }
@@ -2000,9 +1996,9 @@ async function parseGltfGaussianSplatDocument(gltf, binChunk) {
       for (let k = 0; k < shBasisCount; k++) {
         const sa = shAccs[k];
         if (!sa) continue;
-        shScratch[k * 3] = clampFinite(readGltfComponent(sa, i, 0), -MAX_SH_BAND_COEFF, MAX_SH_BAND_COEFF, 0);
-        shScratch[k * 3 + 1] = clampFinite(readGltfComponent(sa, i, 1), -MAX_SH_BAND_COEFF, MAX_SH_BAND_COEFF, 0);
-        shScratch[k * 3 + 2] = clampFinite(readGltfComponent(sa, i, 2), -MAX_SH_BAND_COEFF, MAX_SH_BAND_COEFF, 0);
+        shScratch[k * 3] = clamp(readGltfComponent(sa, i, 0), -MAX_SH_BAND_COEFF, MAX_SH_BAND_COEFF, 0);
+        shScratch[k * 3 + 1] = clamp(readGltfComponent(sa, i, 1), -MAX_SH_BAND_COEFF, MAX_SH_BAND_COEFF, 0);
+        shScratch[k * 3 + 2] = clamp(readGltfComponent(sa, i, 2), -MAX_SH_BAND_COEFF, MAX_SH_BAND_COEFF, 0);
       }
       packShL3Bytes48(shScratch, shL3Bytes, kept * 48);
     }

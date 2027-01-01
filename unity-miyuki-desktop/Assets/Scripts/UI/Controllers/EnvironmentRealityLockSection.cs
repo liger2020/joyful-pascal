@@ -10,11 +10,13 @@ namespace JoyfulPascal.Desktop.UI
     /// EnvironmentAndDeskSlotsController. Resolves RealityLockService via CompanionContext so
     /// DesktopUiControllerContext and DesktopCompanionUi stay strictly below their line ceilings.
     /// </summary>
-    internal sealed class EnvironmentRealityLockSection : IDisposable
+    internal sealed class EnvironmentRealityLockSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private RealityLockUiView _ui;
         private RealityLockService _service;
+        private bool _subscribed;
+        private bool _disposed;
         private bool _suppress;
         private bool _expanded;
 
@@ -28,10 +30,7 @@ namespace JoyfulPascal.Desktop.UI
             _ui = view?.VisualLabView?.RealityLockView;
             if (_ui == null) return;
 
-            _service = _ctx?.CompanionContext != null &&
-                       _ctx.CompanionContext.TryGetService<RealityLockService>(out RealityLockService svc)
-                ? svc
-                : null;
+            ResolveService();
 
             _ui.ToggleBodyButton?.onClick.AddListener(ToggleExpanded);
             _ui.MasterToggle?.onValueChanged.AddListener(v =>
@@ -86,11 +85,21 @@ namespace JoyfulPascal.Desktop.UI
                 SyncControls();
             });
 
-            if (_service != null)
-            {
-                _service.OnStateChanged += HandleServiceStateChanged;
-            }
             SyncControls();
+        }
+
+        private void ResolveService()
+        {
+            if (_disposed || _service != null || _ctx?.CompanionContext == null) return;
+            if (_ctx.CompanionContext.TryGetService<RealityLockService>(out RealityLockService svc))
+            {
+                _service = svc;
+                if (!_subscribed)
+                {
+                    _service.OnStateChanged += HandleServiceStateChanged;
+                    _subscribed = true;
+                }
+            }
         }
 
         public void SetExpanded(bool expanded)
@@ -122,13 +131,8 @@ namespace JoyfulPascal.Desktop.UI
 
         public void SyncControls()
         {
-            if (_ui == null) return;
-            if (_service == null && _ctx?.CompanionContext != null &&
-                _ctx.CompanionContext.TryGetService<RealityLockService>(out RealityLockService resolved))
-            {
-                _service = resolved;
-                _service.OnStateChanged += HandleServiceStateChanged;
-            }
+            if (_disposed || _ui == null) return;
+            ResolveService();
             if (_service == null) return;
 
             RealityLockPreferences prefs = _service.GetPreferencesSnapshot();
@@ -174,10 +178,14 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
-            if (_service != null)
+            if (_disposed) return;
+            _disposed = true;
+            if (_service != null && _subscribed)
             {
                 _service.OnStateChanged -= HandleServiceStateChanged;
+                _subscribed = false;
             }
+            _service = null;
         }
     }
 }

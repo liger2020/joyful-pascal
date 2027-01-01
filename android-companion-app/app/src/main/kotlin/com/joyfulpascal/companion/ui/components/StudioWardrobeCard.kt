@@ -1,6 +1,5 @@
 package com.joyfulpascal.companion.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,22 +13,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,9 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import com.joyfulpascal.companion.ui.main.WardrobeStudioDelegate
 import com.joyfulpascal.companion.ui.main.WardrobeStudioUiState
-import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
-import com.joyfulpascal.companion.ui.theme.RoyalBlue
 import com.joyfulpascal.companion.ui.theme.TextMuted
 import com.joyfulpascal.companion.ui.theme.TextPrimary
 
@@ -87,204 +77,174 @@ fun StudioWardrobeCard(
     st.shouldersId != "None" || wardrobeState.customSlotUrls.containsKey("Shoulders")
   ).count { it }
 
-  Surface(
-    color = GlassCardBg,
-    shape = RoundedCornerShape(14.dp),
-    border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.28f))
+  StudioSectionCard(
+    borderColor = MintAccent.copy(alpha = 0.28f),
+    contentSpacing = 10.dp
   ) {
-    Column(
-      modifier = Modifier.padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .defaultMinSize(minHeight = 48.dp)
-          .clickable(role = Role.Button) { expanded = !expanded }
-          .semantics { contentDescription = "Toggle Wardrobe 2.0 and Live Fabric Studio" },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Wardrobe 2.0 & Live Fabric Studio",
-            color = TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-          )
-          Text(
-            text = "${st.fabricPresetId} • ${st.weaveMode} • $activeLayerCount layered",
-            color = MintAccent,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-        }
+    StudioCardHeader(
+      title = "Wardrobe 2.0 & Live Fabric Studio",
+      subtitle = "${st.fabricPresetId} • ${st.weaveMode} • $activeLayerCount layered",
+      titleColor = TextPrimary,
+      subtitleColor = MintAccent,
+      subtitleMaxLines = 1,
+      modifier = Modifier
+        .defaultMinSize(minHeight = 48.dp)
+        .clickable(role = Role.Button) { expanded = !expanded }
+        .semantics { contentDescription = "Toggle Wardrobe 2.0 and Live Fabric Studio" },
+      trailing = {
         Icon(
           imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
           contentDescription = if (expanded) "Collapse Wardrobe 2.0" else "Expand Wardrobe 2.0",
           tint = MintAccent
         )
       }
+    )
 
-      if (expanded) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
+    if (expanded) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("Fabric Presets", color = TextMuted, fontSize = 12.sp)
+        OutlinedButton(
+          onClick = onResetFabric,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier.defaultMinSize(minHeight = 48.dp)
         ) {
-          Text("Fabric Presets", color = TextMuted, fontSize = 12.sp)
-          OutlinedButton(
-            onClick = onResetFabric,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-          ) {
-            Text("Reset Fabric", fontSize = 11.5.sp, color = MintAccent)
-          }
+          Text("Reset Fabric", fontSize = 11.5.sp, color = MintAccent)
         }
+      }
 
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-          WardrobeStudioDelegate.FABRIC_PRESETS.forEach { preset ->
-            WardrobeChip(
-              label = preset.displayName,
-              selected = st.fabricPresetId.equals(preset.presetId, ignoreCase = true),
-              semanticsDesc = "Select ${preset.displayName} fabric preset",
-              onClick = { onSelectFabricPreset(preset.presetId) }
-            )
-          }
-        }
-
-        Text("Primary Fabric Tint (${st.primaryTintHex})", color = TextMuted, fontSize = 12.sp)
-        TintSwatchRow(
-          selectedHex = st.primaryTintHex,
-          roleLabel = "Primary",
-          onSelectHex = onSelectPrimaryTint
-        )
-
-        Text("Accent & Ribbon Tint (${st.accentTintHex})", color = TextMuted, fontSize = 12.sp)
-        TintSwatchRow(
-          selectedHex = st.accentTintHex,
-          roleLabel = "Accent",
-          onSelectHex = onSelectAccentTint
-        )
-
-        Text("Fabric Weave", color = TextMuted, fontSize = 12.sp)
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-          WardrobeStudioDelegate.WEAVE_MODES.forEach { (weaveId, label) ->
-            WardrobeChip(
-              label = label,
-              selected = st.weaveMode.equals(weaveId, ignoreCase = true),
-              semanticsDesc = "Select $label fabric weave",
-              onClick = { onSelectWeaveMode(weaveId) }
-            )
-          }
-        }
-
-        FabricSliderRow(
-          label = "Cloth Roughness",
-          value = st.roughness01,
-          onValueChange = onRoughnessChanged
-        )
-        FabricSliderRow(
-          label = "Velvet / Silk Sheen",
-          value = st.sheen01,
-          onValueChange = onSheenChanged
-        )
-        FabricSliderRow(
-          label = "Metallic Trim Boost",
-          value = st.metallicTrim01,
-          onValueChange = onMetallicTrimChanged
-        )
-
-        Text("Modular Accessory Layers", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-        WardrobeStudioDelegate.SLOT_BUILT_INS.forEach { (slot, options) ->
-          val activeBuiltIn = when (slot) {
-            "Eyewear" -> st.eyewearId
-            "Headwear" -> st.headwearId
-            "Neckwear" -> st.neckwearId
-            "Shoulders" -> st.shouldersId
-            else -> "None"
-          }
-          val customLabel = wardrobeState.customSlotLabels[slot]
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text(
-                text = if (customLabel != null) "$slot (Custom: $customLabel)" else slot,
-                color = TextMuted,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-              )
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
-                  onClick = { onPickCustomAccessoryGlb(slot) },
-                  enabled = !wardrobeState.isImportingGlb,
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                ) {
-                  Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MintAccent, modifier = Modifier.size(14.dp))
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Text(".glb", fontSize = 11.sp, color = MintAccent)
-                }
-                if (activeBuiltIn != "None" || customLabel != null) {
-                  OutlinedButton(
-                    onClick = { onClearModularSlot(slot) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                  ) {
-                    Text("Clear", fontSize = 11.sp, color = TextPrimary)
-                  }
-                }
-              }
-            }
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-              options.forEach { (id, label) ->
-                val isSelected = customLabel == null && activeBuiltIn.equals(id, ignoreCase = true)
-                WardrobeChip(
-                  label = label,
-                  selected = isSelected,
-                  semanticsDesc = "Equip $label on $slot",
-                  onClick = { onSelectBuiltInAccessory(slot, id) }
-                )
-              }
-            }
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Seated Desk & Chair Colliders", color = TextPrimary, fontSize = 12.5.sp)
-            Text(
-              "Prevents skirt & rear hair clipping into desk or chair",
-              color = TextMuted,
-              fontSize = 10.5.sp
-            )
-          }
-          Switch(
-            checked = st.deskChairCollidersEnabled,
-            onCheckedChange = onToggleDeskChairColliders,
-            colors = SwitchDefaults.colors(checkedThumbColor = MintAccent)
+      StudioChipGroup(verticalSpacing = 6.dp) {
+        WardrobeStudioDelegate.FABRIC_PRESETS.forEach { preset ->
+          StudioFilterChip(
+            label = preset.displayName,
+            selected = st.fabricPresetId.equals(preset.presetId, ignoreCase = true),
+            semanticsDescription = "Select ${preset.displayName} fabric preset",
+            onClick = { onSelectFabricPreset(preset.presetId) }
           )
         }
       }
+
+      Text("Primary Fabric Tint (${st.primaryTintHex})", color = TextMuted, fontSize = 12.sp)
+      TintSwatchRow(
+        selectedHex = st.primaryTintHex,
+        roleLabel = "Primary",
+        onSelectHex = onSelectPrimaryTint
+      )
+
+      Text("Accent & Ribbon Tint (${st.accentTintHex})", color = TextMuted, fontSize = 12.sp)
+      TintSwatchRow(
+        selectedHex = st.accentTintHex,
+        roleLabel = "Accent",
+        onSelectHex = onSelectAccentTint
+      )
+
+      StudioChipGroup(label = "Fabric Weave", labelFontSize = 12.sp, verticalSpacing = 6.dp) {
+        WardrobeStudioDelegate.WEAVE_MODES.forEach { (weaveId, label) ->
+          StudioFilterChip(
+            label = label,
+            selected = st.weaveMode.equals(weaveId, ignoreCase = true),
+            semanticsDescription = "Select $label fabric weave",
+            onClick = { onSelectWeaveMode(weaveId) }
+          )
+        }
+      }
+
+      StudioSliderRow(
+        label = "Cloth Roughness",
+        value = st.roughness01,
+        onValueChange = onRoughnessChanged,
+        valueText = "${(st.roughness01.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.times(100)?.toInt() ?: 0)}%",
+        labelFontSize = 12.sp,
+        valueFontSize = 12.sp
+      )
+      StudioSliderRow(
+        label = "Velvet / Silk Sheen",
+        value = st.sheen01,
+        onValueChange = onSheenChanged,
+        valueText = "${(st.sheen01.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.times(100)?.toInt() ?: 0)}%",
+        labelFontSize = 12.sp,
+        valueFontSize = 12.sp
+      )
+      StudioSliderRow(
+        label = "Metallic Trim Boost",
+        value = st.metallicTrim01,
+        onValueChange = onMetallicTrimChanged,
+        valueText = "${(st.metallicTrim01.takeIf { it.isFinite() }?.coerceIn(0f, 1f)?.times(100)?.toInt() ?: 0)}%",
+        labelFontSize = 12.sp,
+        valueFontSize = 12.sp
+      )
+
+      Text("Modular Accessory Layers", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+      WardrobeStudioDelegate.SLOT_BUILT_INS.forEach { (slot, options) ->
+        val activeBuiltIn = when (slot) {
+          "Eyewear" -> st.eyewearId
+          "Headwear" -> st.headwearId
+          "Neckwear" -> st.neckwearId
+          "Shoulders" -> st.shouldersId
+          else -> "None"
+        }
+        val customLabel = wardrobeState.customSlotLabels[slot]
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = if (customLabel != null) "$slot (Custom: $customLabel)" else slot,
+              color = TextMuted,
+              fontSize = 11.5.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              OutlinedButton(
+                onClick = { onPickCustomAccessoryGlb(slot) },
+                enabled = !wardrobeState.isImportingGlb,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+              ) {
+                Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MintAccent, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(".glb", fontSize = 11.sp, color = MintAccent)
+              }
+              if (activeBuiltIn != "None" || customLabel != null) {
+                OutlinedButton(
+                  onClick = { onClearModularSlot(slot) },
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                  modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                  Text("Clear", fontSize = 11.sp, color = TextPrimary)
+                }
+              }
+            }
+          }
+          StudioChipGroup {
+            options.forEach { (id, label) ->
+              val isSelected = customLabel == null && activeBuiltIn.equals(id, ignoreCase = true)
+              StudioFilterChip(
+                label = label,
+                selected = isSelected,
+                semanticsDescription = "Equip $label on $slot",
+                onClick = { onSelectBuiltInAccessory(slot, id) }
+              )
+            }
+          }
+        }
+      }
+
+      StudioToggleRow(
+        title = "Seated Desk & Chair Colliders",
+        subtitle = "Prevents skirt & rear hair clipping into desk or chair",
+        checked = st.deskChairCollidersEnabled,
+        onCheckedChange = onToggleDeskChairColliders,
+        titleFontSize = 12.5.sp,
+        switchColors = SwitchDefaults.colors(checkedThumbColor = MintAccent)
+      )
     }
   }
 }
@@ -325,48 +285,4 @@ private fun TintSwatchRow(
       }
     }
   }
-}
-
-@Composable
-private fun FabricSliderRow(
-  label: String,
-  value: Float,
-  onValueChange: (Float) -> Unit
-) {
-  val clamped = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
-  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-      Text(label, color = TextPrimary, fontSize = 12.sp)
-      Text("${(clamped * 100).toInt()}%", color = MintAccent, fontSize = 12.sp)
-    }
-    Slider(
-      value = clamped,
-      onValueChange = onValueChange,
-      valueRange = 0f..1f
-    )
-  }
-}
-
-@Composable
-private fun WardrobeChip(
-  label: String,
-  selected: Boolean,
-  semanticsDesc: String,
-  onClick: () -> Unit
-) {
-  FilterChip(
-    selected = selected,
-    onClick = onClick,
-    label = { Text(label, fontSize = 11.sp) },
-    modifier = Modifier
-      .defaultMinSize(minHeight = 48.dp)
-      .semantics { contentDescription = semanticsDesc },
-    colors = FilterChipDefaults.filterChipColors(
-      selectedContainerColor = RoyalBlue,
-      selectedLabelColor = Color.White
-    )
-  )
 }

@@ -970,7 +970,7 @@ namespace JoyfulPascal.Miyuki.Core
         private static void TrySaveCachedSdfPng(string pngPath, Texture2D tex)
         {
             if (string.IsNullOrEmpty(pngPath) || tex == null) return;
-            string tmp = pngPath + ".tmp";
+            string tmp = pngPath + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
                 string dir = Path.GetDirectoryName(pngPath);
@@ -990,15 +990,19 @@ namespace JoyfulPascal.Miyuki.Core
                 if (PathSecurityHelper.HasReparsePointInPath(pngPath)) return;
                 if (File.Exists(pngPath))
                 {
-                    File.Delete(pngPath);
+                    File.Replace(tmp, pngPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
                 }
-                File.Move(tmp, pngPath);
+                else
+                {
+                    File.Move(tmp, pngPath);
+                }
 
                 PruneCacheDirectory(dir);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // Disk cache is strictly optional; runtime texture remains valid in memory.
+                UnityEngine.Debug.LogWarning($"[RuntimeFaceSdfBaker] SDF PNG cache write skipped: {ex.Message}");
             }
             finally
             {
@@ -1009,8 +1013,9 @@ namespace JoyfulPascal.Miyuki.Core
                         File.Delete(tmp);
                     }
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    UnityEngine.Debug.LogWarning($"[RuntimeFaceSdfBaker] SDF temp cleanup skipped: {ex.Message}");
                 }
             }
         }

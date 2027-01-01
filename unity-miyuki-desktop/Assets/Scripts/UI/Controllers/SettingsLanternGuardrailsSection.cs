@@ -13,7 +13,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Lantern Guardrails Wellbeing &amp; Agency Dashboard inside the Settings AI &amp; Memory tab.
     /// Zero Win32 P/Invoke; keeps SettingsDrawerController and DesktopCompanionUi safely under 650 lines.
     /// </summary>
-    internal sealed class SettingsLanternGuardrailsSection : IDisposable
+    internal sealed class SettingsLanternGuardrailsSection : IUiSectionController
     {
         private static readonly (int Start, int End)[] QuietWindowPresets =
         {

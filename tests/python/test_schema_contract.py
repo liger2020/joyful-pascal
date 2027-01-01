@@ -128,7 +128,7 @@ KT_WEBVIEW_PATH = (
     / "companion"
     / "ui"
     / "components"
-    / "VrmWebViewViewport.kt"
+    / "MiyukiBridgeScriptBuilder.kt"
 )
 KT_ROSTER_STORE_PATH = (
     REPO_ROOT

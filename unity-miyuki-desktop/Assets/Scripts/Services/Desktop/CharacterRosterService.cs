@@ -286,7 +286,7 @@ namespace JoyfulPascal.Desktop.Desktop
                 return null;
             }
 
-            await Task.Run(() => File.WriteAllBytes(destPath, validatedBytes), ct);
+            await Task.Run(() => AtomicFileHelper.WriteAllBytesAtomic(destPath, validatedBytes, writeThrough: false), ct);
             string resolvedName = !string.IsNullOrWhiteSpace(displayName) ? displayName.Trim() : safeBase;
             return UpsertCharacter(new CharacterRosterEntryDto
             {

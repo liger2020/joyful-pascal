@@ -335,12 +335,6 @@ object FlowGuardianSolver {
     return winner.copy(protectedStreakMinutes = maxOf(a.protectedStreakMinutes, b.protectedStreakMinutes)).sanitized()
   }
 
-  fun canSendAmbientHearthUpdate(nowEpochSec: Double, lastSentEpochSec: Double): Boolean {
-    if (!nowEpochSec.isFinite()) return false
-    if (lastSentEpochSec.isNaN() || lastSentEpochSec == Double.NEGATIVE_INFINITY) return true
-    return (nowEpochSec - lastSentEpochSec) >= MIN_AMBIENT_HEARTH_INTERVAL_SECONDS
-  }
-
   fun evaluate(
     prefs: FlowGuardianPreferences?,
     input: FlowGuardianSignalInput,

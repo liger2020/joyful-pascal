@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
+import { clamp01 } from './mathAndDisposeUtils.js';
 
 const PI = Math.PI;
 const Y0 = 0.28209479177387814;
@@ -62,11 +63,6 @@ const lumenState = {
   frameCounter: 0,
   lastCelBounceRgb: [0, 0, 0],
 };
-
-function clamp01(v) {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return 0.0;
-  return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
-}
 
 function smoothstep(edge0, edge1, x) {
   const t = clamp01((x - edge0) / Math.max(1e-6, edge1 - edge0));

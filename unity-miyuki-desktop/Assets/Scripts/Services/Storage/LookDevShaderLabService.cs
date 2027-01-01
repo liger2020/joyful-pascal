@@ -131,7 +131,6 @@ namespace JoyfulPascal.Desktop.Storage
 
         private void SaveProfileToDisk(LookDevShaderLabProfile profile)
         {
-            string tmp = null;
             try
             {
                 string path = ResolveSafeProfilePath();
@@ -140,39 +139,29 @@ namespace JoyfulPascal.Desktop.Storage
                 string dir = Path.GetDirectoryName(path);
                 if (string.IsNullOrEmpty(dir)) return;
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                tmp = path + ".tmp";
                 if (PathSecurityHelper.HasReparsePointInPath(dir) ||
-                    PathSecurityHelper.HasReparsePointInPath(path) ||
-                    PathSecurityHelper.HasReparsePointInPath(tmp))
+                    PathSecurityHelper.HasReparsePointInPath(path))
                 {
                     return;
                 }
 
                 string json = JsonUtility.ToJson(LookDevShaderLabPresetCatalog.Sanitize(profile), prettyPrint: true);
-                File.WriteAllText(tmp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                if (PathSecurityHelper.HasReparsePointInPath(path)) return;
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-                File.Move(tmp, path);
+                AtomicFileHelper.WriteAllTextAtomic(
+                    path,
+                    json,
+                    AtomicFileHelper.Utf8NoBom,
+                    preSwapGuard: target =>
+                    {
+                        if (PathSecurityHelper.HasReparsePointInPath(target))
+                        {
+                            throw new IOException("Refusing to swap Look-Dev profile through a reparse point.");
+                        }
+                    });
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // Sidecar persistence failure must never crash live Look-Dev sliders.
-            }
-            finally
-            {
-                try
-                {
-                    if (!string.IsNullOrEmpty(tmp) && File.Exists(tmp) && !PathSecurityHelper.HasReparsePointInPath(tmp))
-                    {
-                        File.Delete(tmp);
-                    }
-                }
-                catch (Exception)
-                {
-                }
+                Debug.LogWarning($"[LookDevShaderLabService] Sidecar save skipped: {ex.Message}");
             }
         }
 

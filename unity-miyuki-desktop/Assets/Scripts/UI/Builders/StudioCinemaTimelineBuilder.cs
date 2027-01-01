@@ -15,11 +15,6 @@ namespace JoyfulPascal.Desktop.UI
             return v.CinemaView ??= new CinemaTimelineUiView();
         }
 
-        private static LayoutElement GetOrAddLayoutElement(GameObject go)
-        {
-            return go.GetComponent<LayoutElement>() ?? go.AddComponent<LayoutElement>();
-        }
-
         internal static void BuildMvModeSwitcherAndTimelinePanel(
             Transform mvTabCol,
             DesktopUiThemeResources theme,
@@ -28,29 +23,24 @@ namespace JoyfulPascal.Desktop.UI
         {
             CinemaTimelineUiView cv = EnsureView(v);
 
-            RectTransform modeRow = DesktopUiTheme.CreateRow("MvModeSwitchRow", mvTabCol, 4f, 24f);
-            cv.MvModePresetsButton = DesktopUiTheme.CreateButton(
-                "MvModePresetsBtn", modeRow, theme, "Presets",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, pill: true, out _);
-            GetOrAddLayoutElement(cv.MvModePresetsButton.gameObject).flexibleWidth = 1f;
-            cv.MvModeTimelineButton = DesktopUiTheme.CreateButton(
-                "MvModeTimelineBtn", modeRow, theme, "Timeline 2.0",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9.5f, null, 23f, pill: true, out _);
-            GetOrAddLayoutElement(cv.MvModeTimelineButton.gameObject).flexibleWidth = 1f;
+            UiBuilderPrimitives.CreateTwoModeSwitcher(
+                "MvModeSwitchRow", mvTabCol, theme,
+                "MvModePresetsBtn", "Presets",
+                "MvModeTimelineBtn", "Timeline 2.0",
+                DesktopUiTheme.TextMuted, 24f, 23f, 9.5f,
+                out cv.MvModePresetsButton, out cv.MvModeTimelineButton);
 
             presetsCol = DesktopUiTheme.CreateColumn("MvPresetsPanel", mvTabCol, 5f);
             cv.MvPresetsPanelRoot = presetsCol.gameObject;
 
             RectTransform tlCol = DesktopUiTheme.CreateColumn("MvTimelinePanel", mvTabCol, 4f);
             RectTransform topActions = DesktopUiTheme.CreateRow("TlTopRow", tlCol, 4f, 24f);
-            cv.ConvertPresetToTimelineButton = DesktopUiTheme.CreateButton(
+            cv.ConvertPresetToTimelineButton = UiBuilderPrimitives.CreateFlexButton(
                 "TlConvertBtn", topActions, theme, "Convert Preset -> Timeline",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9f, null, 23f, pill: true, out _);
-            GetOrAddLayoutElement(cv.ConvertPresetToTimelineButton.gameObject).flexibleWidth = 1.4f;
-            cv.BeatSnapToggleButton = DesktopUiTheme.CreateButton(
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9f, 23f, 1.4f);
+            cv.BeatSnapToggleButton = UiBuilderPrimitives.CreateFlexButton(
                 "TlSnapBtn", topActions, theme, "Snap: 1/4 Beat",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9f, null, 23f, pill: true, out cv.BeatSnapToggleLabel);
-            GetOrAddLayoutElement(cv.BeatSnapToggleButton.gameObject).flexibleWidth = 0.85f;
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9f, 23f, out cv.BeatSnapToggleLabel, 0.85f);
 
             cv.BeatScrubSlider = DesktopUiTheme.CreateLabeledSlider(
                 "TlBeatScrub", tlCol, theme, "Playhead Beat", 0f, 32f, 0f,
@@ -58,32 +48,26 @@ namespace JoyfulPascal.Desktop.UI
             cv.BeatScrubValueText.text = "0.00b";
 
             RectTransform kfRow = DesktopUiTheme.CreateRow("TlKfRow", tlCol, 4f, 23f);
-            cv.AddSplineKeyframeButton = DesktopUiTheme.CreateButton(
+            cv.AddSplineKeyframeButton = UiBuilderPrimitives.CreateFlexButton(
                 "TlAddSplineBtn", kfRow, theme, "+ Spline KF",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9f, null, 22f, pill: true, out _);
-            GetOrAddLayoutElement(cv.AddSplineKeyframeButton.gameObject).flexibleWidth = 1f;
-            cv.AddHardCutKeyframeButton = DesktopUiTheme.CreateButton(
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9f, 22f);
+            cv.AddHardCutKeyframeButton = UiBuilderPrimitives.CreateFlexButton(
                 "TlAddCutBtn", kfRow, theme, "+ Hard Cut",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9f, null, 22f, pill: true, out _);
-            GetOrAddLayoutElement(cv.AddHardCutKeyframeButton.gameObject).flexibleWidth = 1f;
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9f, 22f);
             cv.DeleteKeyframeButton = DesktopUiTheme.CreateButton(
                 "TlDelKfBtn", kfRow, theme, "Del KF",
                 DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 9f, 56f, 22f, false, out _);
 
-            DesktopUiTheme.CreateText("TlCuesHdr", tlCol, theme, "Add Mid-Song Cue at Playhead", 9.2f,
-                DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader(
+                "TlCuesHdr", tlCol, theme, "Add Mid-Song Cue at Playhead", DesktopUiTheme.AccentRose, 9.2f);
             UiBuilderPrimitives.AddButtonRows(tlCol, theme, new[]
             {
-                ("Outfit", "Wardrobe"),
-                ("Stage", "Stage"),
-                ("Weather", "Weather"),
-                ("Mood", "Expression"),
-                ("Sparkle", "SparkleBurst")
+                ("Outfit", "Wardrobe"), ("Stage", "Stage"), ("Weather", "Weather"),
+                ("Mood", "Expression"), ("Sparkle", "SparkleBurst")
             }, 5, DesktopUiTheme.TextPrimary, cv.CueQuickButtons);
 
-            cv.TimelineSummaryText = DesktopUiTheme.CreateText(
-                "TlSummary", tlCol, theme, "4 Camera KFs • 0 Cues • Centripetal Catmull-Rom", 8.8f,
-                DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, wrap: true);
+            cv.TimelineSummaryText = UiBuilderPrimitives.CreateWrappedText(
+                "TlSummary", tlCol, theme, "4 Camera KFs • 0 Cues • Centripetal Catmull-Rom", 8.8f, DesktopUiTheme.TextMuted);
 
             tlCol.gameObject.SetActive(false);
             cv.MvTimelinePanelRoot = tlCol.gameObject;
@@ -96,20 +80,15 @@ namespace JoyfulPascal.Desktop.UI
         {
             CinemaTimelineUiView cv = EnsureView(v);
             RectTransform expOpts = DesktopUiTheme.CreateRow("MvExportOptsRow", mvTabCol, 4f, 23f);
-            cv.ExportResToggleButton = DesktopUiTheme.CreateButton(
+            cv.ExportResToggleButton = UiBuilderPrimitives.CreateFlexButton(
                 "MvResBtn", expOpts, theme, "1080p60",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9f, null, 22f, false, out cv.ExportResToggleLabel);
-            GetOrAddLayoutElement(cv.ExportResToggleButton.gameObject).flexibleWidth = 1f;
-
-            cv.ExportCodecToggleButton = DesktopUiTheme.CreateButton(
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9f, 22f, out cv.ExportResToggleLabel, 1f, pill: false);
+            cv.ExportCodecToggleButton = UiBuilderPrimitives.CreateFlexButton(
                 "MvCodecBtn", expOpts, theme, "Codec: Auto",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 9f, null, 22f, false, out cv.ExportCodecToggleLabel);
-            GetOrAddLayoutElement(cv.ExportCodecToggleButton.gameObject).flexibleWidth = 1.15f;
-
-            cv.ExportHdr10ToggleButton = DesktopUiTheme.CreateButton(
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 9f, 22f, out cv.ExportCodecToggleLabel, 1.15f, pill: false);
+            cv.ExportHdr10ToggleButton = UiBuilderPrimitives.CreateFlexButton(
                 "MvHdr10Btn", expOpts, theme, "HDR10: Off",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9f, null, 22f, false, out cv.ExportHdr10ToggleLabel);
-            GetOrAddLayoutElement(cv.ExportHdr10ToggleButton.gameObject).flexibleWidth = 1f;
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9f, 22f, out cv.ExportHdr10ToggleLabel, 1f, pill: false);
         }
 
         internal static void BuildPhotoHdrBurstPanel(
@@ -127,22 +106,16 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform hdrCol = DesktopUiTheme.CreateColumn("PhotoHdrBurstPanel", photoCol, 4f);
             UiBuilderPrimitives.AddButtonRows(hdrCol, theme, new[]
             {
-                ("16:9", "Ratio16x9"),
-                ("9:16", "Ratio9x16"),
-                ("1:1", "Ratio1x1"),
-                ("2.39:1", "Ratio239x1")
+                ("16:9", "Ratio16x9"), ("9:16", "Ratio9x16"), ("1:1", "Ratio1x1"), ("2.39:1", "Ratio239x1")
             }, 4, DesktopUiTheme.AccentCyan, cv.PhotoAspectButtons);
 
             RectTransform burstRow = DesktopUiTheme.CreateRow("PhotoBurstOptsRow", hdrCol, 4f, 24f);
-            cv.PhotoBracketToggleButton = DesktopUiTheme.CreateButton(
+            cv.PhotoBracketToggleButton = UiBuilderPrimitives.CreateFlexButton(
                 "PhotoBracketBtn", burstRow, theme, "3 EV (±1.5)",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9f, null, 23f, pill: true, out cv.PhotoBracketToggleLabel);
-            GetOrAddLayoutElement(cv.PhotoBracketToggleButton.gameObject).flexibleWidth = 1f;
-
-            cv.PhotoExrToggleButton = DesktopUiTheme.CreateButton(
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9f, 23f, out cv.PhotoBracketToggleLabel);
+            cv.PhotoExrToggleButton = UiBuilderPrimitives.CreateFlexButton(
                 "PhotoExrBtn", burstRow, theme, "16-bit EXR: Off",
-                DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9f, null, 23f, pill: true, out cv.PhotoExrToggleLabel);
-            GetOrAddLayoutElement(cv.PhotoExrToggleButton.gameObject).flexibleWidth = 1f;
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9f, 23f, out cv.PhotoExrToggleLabel);
 
             cv.PhotoDanceScrubSlider = DesktopUiTheme.CreateLabeledSlider(
                 "PhotoDanceScrub", hdrCol, theme, "Pose Scrub (s)", 0f, 16f, 0f,

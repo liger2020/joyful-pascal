@@ -4,7 +4,6 @@ import com.joyfulpascal.companion.ai.SingingHarmonyInterval
 import com.joyfulpascal.companion.ai.SingingTimbrePreset
 import com.joyfulpascal.companion.ai.SingingV2Preferences
 import com.joyfulpascal.companion.ai.SingingV2Solver
-import com.joyfulpascal.companion.ai.SingingVoiceProfileGuard
 import com.joyfulpascal.companion.ai.VocalDuetCoachEvaluator
 import com.joyfulpascal.companion.ai.VocalDuetCoachFeedback
 import com.joyfulpascal.companion.data.DataRepository
@@ -106,21 +105,6 @@ class SingingV2Delegate(
     val cur = _state.value.preferences
     val next = cur.copy(duetHarmonyTarget = SingingV2Solver.toIntervalString(safe), updatedAtUtcMs = System.currentTimeMillis()).sanitized()
     applyPreferences(next, persist = true, restartIfSinging = false)
-  }
-
-  fun setVoiceProfileId(profileId: String): Boolean {
-    if (!SingingVoiceProfileGuard.isAuthorizedProfile(profileId)) {
-      onStatusBanner("Unauthorized voice profile rejected.")
-      return false
-    }
-    hasUserMutated.set(true)
-    val cur = _state.value.preferences
-    val next = cur.copy(
-      voiceProfileId = SingingVoiceProfileGuard.normalizeAuthorizedProfile(profileId),
-      updatedAtUtcMs = System.currentTimeMillis()
-    ).sanitized()
-    applyPreferences(next, persist = true, restartIfSinging = false)
-    return true
   }
 
   fun onListeningPcmBuffer(pcm16LittleEndian: ByteArray) {

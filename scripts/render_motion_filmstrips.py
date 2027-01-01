@@ -30,7 +30,6 @@ from PIL import Image, ImageDraw, ImageFont
 REPO_ROOT = Path(__file__).resolve().parent.parent
 QA_DIR = REPO_ROOT / "renders" / "motion_qa"
 FRAMES_DIR = QA_DIR / "frames"
-MANIFEST_PATH = FRAMES_DIR / "manifest.json"
 
 OUT_W = 1920
 OUT_H = 720

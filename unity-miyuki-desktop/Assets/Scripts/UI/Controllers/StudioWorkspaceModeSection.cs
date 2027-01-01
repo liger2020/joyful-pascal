@@ -1,3 +1,4 @@
+using System;
 using JoyfulPascal.Miyuki.Core;
 using TMPro;
 using UnityEngine;
@@ -9,7 +10,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Coordinates Desktop Studio HUD progressive disclosure across the 3 Option A workspace modes:
     /// Assistant (default), Companion, and Creative.
     /// </summary>
-    internal sealed class StudioWorkspaceModeSection
+    internal sealed class StudioWorkspaceModeSection : IUiSectionController
     {
         private const float AssistantDockWidth = 416f;
         private const float CompanionDockWidth = 468f;
@@ -86,7 +87,11 @@ namespace JoyfulPascal.Desktop.UI
         }
 
         public void ApplyCozyActivitiesAlpha(float alpha) => _cozyActivities.ApplyCornerHudAlpha(alpha);
-        public void Dispose() => _cozyActivities.Dispose();
+        public void Dispose()
+        {
+            _roomPropsSection.Dispose();
+            _cozyActivities.Dispose();
+        }
 
         private bool ComputeShouldShowToyBar(CursorToyKind activeToy)
         {

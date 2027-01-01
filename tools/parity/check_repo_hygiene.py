@@ -21,7 +21,6 @@ ALLOWED_LARGE_TRACKED_FILES = {
     "android-companion-app/app/src/main/assets/models/miyuki_studio_room.glb",
     "android-companion-app/app/src/main/assets/models/shiba_miyuki.vrm",
     "android-companion-app/app/src/main/assets/models/shiba_miyuki_v2_mobile.vrm",
-    "backups/shiba_miyuki_original.vrm",
     "backups/shiba_miyuki_v1_backup.vrm",
     "shiba_miyuki.vrm",
     "unity-miyuki-desktop/Assets/Models/Generated/Animations/Dance_Crystal_Idol_Step.anim",

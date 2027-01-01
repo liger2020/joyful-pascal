@@ -20,7 +20,7 @@ import com.joyfulpascal.companion.ui.main.MainScreen
 import com.joyfulpascal.companion.ui.main.MainScreenViewModel
 import com.joyfulpascal.companion.ui.main.MainScreenViewModelFactory
 import com.joyfulpascal.companion.ui.theme.MiyukiCompanionTheme
-import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
+import com.joyfulpascal.companion.widget.MiyukiWidgetActions
 
 class MainActivity : ComponentActivity() {
 
@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
       ) {
         return null
       }
-      return MiyukiQuickWidgetProvider.sanitizeWidgetAction(pathSegments.firstOrNull())
+      return MiyukiWidgetActions.sanitizeWidgetAction(pathSegments.firstOrNull())
     }
 
     /**
@@ -45,10 +45,10 @@ class MainActivity : ComponentActivity() {
      */
     fun consumeValidatedWidgetAction(intent: Intent?): String? {
       if (intent == null) return null
-      val fromExtra = intent.getStringExtra(MiyukiQuickWidgetProvider.EXTRA_WIDGET_ACTION)
+      val fromExtra = intent.getStringExtra(MiyukiWidgetActions.EXTRA_WIDGET_ACTION)
       val fromUri = intent.data?.let { parseValidatedWidgetUri(it.scheme, it.host, it.pathSegments) }
-      val validated = MiyukiQuickWidgetProvider.sanitizeWidgetAction(fromExtra ?: fromUri)
-      intent.removeExtra(MiyukiQuickWidgetProvider.EXTRA_WIDGET_ACTION)
+      val validated = MiyukiWidgetActions.sanitizeWidgetAction(fromExtra ?: fromUri)
+      intent.removeExtra(MiyukiWidgetActions.EXTRA_WIDGET_ACTION)
       if (fromUri != null) {
         intent.data = null
       }

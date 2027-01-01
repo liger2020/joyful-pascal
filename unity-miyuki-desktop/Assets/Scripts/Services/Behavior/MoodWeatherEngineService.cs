@@ -583,15 +583,10 @@ namespace JoyfulPascal.Desktop.Behavior
             if (string.IsNullOrWhiteSpace(_sidecarPath)) return;
             try
             {
-                string dir = Path.GetDirectoryName(_sidecarPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-                string tmp = _sidecarPath + ".tmp";
-                File.WriteAllText(tmp, JsonUtility.ToJson(_persisted, prettyPrint: true), Encoding.UTF8);
-                if (File.Exists(_sidecarPath)) File.Delete(_sidecarPath);
-                File.Move(tmp, _sidecarPath);
+                AtomicFileHelper.WriteAllTextAtomic(
+                    _sidecarPath,
+                    JsonUtility.ToJson(_persisted, prettyPrint: true),
+                    Encoding.UTF8);
             }
             catch (Exception ex)
             {

@@ -274,7 +274,7 @@ namespace JoyfulPascal.Desktop.Sync
                     LanSyncCrypto.DirectionDesktopToClient,
                     NowUtcMs(),
                     json);
-                File.WriteAllText(filePath, env.ToJson(), new UTF8Encoding(false));
+                AtomicFileHelper.WriteAllTextAtomic(filePath, env.ToJson(), AtomicFileHelper.Utf8NoBom);
                 return true;
             }
             catch (Exception ex)

@@ -20,45 +20,23 @@ namespace JoyfulPascal.Desktop.UI
 
             RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
             TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Schedule, Focus & To-Do", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(title.gameObject).flexibleWidth = 1f;
             view.ScheduleMcpButton = DesktopUiTheme.CreateButton("ScheduleMcpBtn", header, theme, "Tools", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 48f, 22f, true, out _);
             view.ScheduleCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
 
             Image focusCard = DesktopUiTheme.CreatePanel("FocusStatsCard", rt, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: false);
             focusCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
             view.ScheduleFocusStatsText = DesktopUiTheme.CreateText(
-                "FocusStatsText",
-                focusCard.transform,
-                theme,
-                "Today: 0m  •  Total: 0m  •  0 cycles",
-                11f,
-                DesktopUiTheme.AccentCyan,
-                TextAlignmentOptions.Center,
-                FontStyles.Bold,
-                tabularNumerals: true);
+                "FocusStatsText", focusCard.transform, theme, "Today: 0m  •  Total: 0m  •  0 cycles",
+                11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.Center, FontStyles.Bold, tabularNumerals: true);
             DesktopUiTheme.StretchFill(view.ScheduleFocusStatsText.rectTransform, 8f, 2f);
 
-            Image heatmapCard = DesktopUiTheme.CreatePanel("WeeklyHeatmapCard", rt, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
-            heatmapCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 46f;
-            var hmVlg = heatmapCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            hmVlg.padding = new RectOffset(8, 8, 4, 4);
-            hmVlg.spacing = 3f;
-            hmVlg.childForceExpandWidth = true;
-            hmVlg.childForceExpandHeight = false;
-            hmVlg.childControlWidth = true;
-            hmVlg.childControlHeight = true;
-
+            Image heatmapCard = UiBuilderPrimitives.CreateFeatureCard("WeeklyHeatmapCard", rt, theme, DesktopUiTheme.BorderSubtle, spacing: 3f, padH: 8, padV: 4);
+            UiBuilderPrimitives.GetOrAddLayoutElement(heatmapCard.gameObject).preferredHeight = 46f;
             view.ScheduleHeatmapStatsText = DesktopUiTheme.CreateText(
-                "HeatmapStatsText",
-                heatmapCard.transform,
-                theme,
-                "7-Day Focus: 0m (0 sessions)  •  Streak: 0d",
-                10f,
-                DesktopUiTheme.AccentEmerald,
-                TextAlignmentOptions.MidlineLeft,
-                FontStyles.Bold,
-                tabularNumerals: true);
-            view.ScheduleHeatmapStatsText.gameObject.AddComponent<LayoutElement>().preferredHeight = 14f;
+                "HeatmapStatsText", heatmapCard.transform, theme, "7-Day Focus: 0m (0 sessions)  •  Streak: 0d",
+                10f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, tabularNumerals: true);
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.ScheduleHeatmapStatsText.gameObject).preferredHeight = 14f;
 
             RectTransform hmRow = DesktopUiTheme.CreateRow("HeatmapCellsRow", heatmapCard.transform, 4f, 20f);
             view.ScheduleHeatmapDayBgs.Clear();
@@ -66,7 +44,7 @@ namespace JoyfulPascal.Desktop.UI
             for (int d = 0; d < 7; d++)
             {
                 Image cell = DesktopUiTheme.CreatePanel($"HmDay_{d}", hmRow, theme.RoundedPanelSprite, new Color(0.11f, 0.16f, 0.25f, 0.90f), raycastTarget: false);
-                var cellLe = cell.gameObject.AddComponent<LayoutElement>();
+                LayoutElement cellLe = UiBuilderPrimitives.GetOrAddLayoutElement(cell.gameObject);
                 cellLe.flexibleWidth = 1f;
                 cellLe.preferredHeight = 20f;
                 TextMeshProUGUI lbl = DesktopUiTheme.CreateText("Lbl", cell.transform, theme, "--", 9f, DesktopUiTheme.TextMuted, TextAlignmentOptions.Center, FontStyles.Bold, tabularNumerals: true);
@@ -78,7 +56,7 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform calHeader = DesktopUiTheme.CreateRow("CalendarHeader", rt, 6f, 22f);
             view.SchedulePrevMonthButton = DesktopUiTheme.CreateButton("PrevMonthBtn", calHeader, theme, "<", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 28f, 20f, true, out _);
             view.ScheduleMonthTitleText = DesktopUiTheme.CreateText("MonthTitle", calHeader, theme, "November 2026", 11.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.Center, FontStyles.Bold);
-            view.ScheduleMonthTitleText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.ScheduleMonthTitleText.gameObject).flexibleWidth = 1f;
             view.ScheduleNextMonthButton = DesktopUiTheme.CreateButton("NextMonthBtn", calHeader, theme, ">", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 28f, 20f, true, out _);
 
             RectTransform weekdayRow = DesktopUiTheme.CreateRow("WeekdayRow", rt, 3f, 15f);
@@ -86,11 +64,11 @@ namespace JoyfulPascal.Desktop.UI
             for (int w = 0; w < 7; w++)
             {
                 TextMeshProUGUI wd = DesktopUiTheme.CreateText($"Wd_{w}", weekdayRow, theme, weekdays[w], 9.5f, new Color(0.84f, 0.91f, 0.99f, 0.95f), TextAlignmentOptions.Center, FontStyles.Bold);
-                wd.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                UiBuilderPrimitives.GetOrAddLayoutElement(wd.gameObject).flexibleWidth = 1f;
             }
 
             RectTransform gridGo = DesktopUiTheme.CreateRect("CalendarGrid", rt);
-            var gridLe = gridGo.gameObject.AddComponent<LayoutElement>();
+            LayoutElement gridLe = gridGo.gameObject.AddComponent<LayoutElement>();
             gridLe.preferredHeight = 118f;
             gridLe.minHeight = 118f;
             var grid = gridGo.gameObject.AddComponent<GridLayoutGroup>();
@@ -117,7 +95,7 @@ namespace JoyfulPascal.Desktop.UI
             view.ScheduleReminder15Button = DesktopUiTheme.CreateButton("ScheduleRem15Btn", addRow, theme, "+15m", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 44f, 26f, true, out _);
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("ScheduleTodosScroll", rt, theme, DesktopUiTheme.InputBg, out view.ScheduleTodosContent);
-            var scrollLe = scroll.gameObject.AddComponent<LayoutElement>();
+            LayoutElement scrollLe = UiBuilderPrimitives.GetOrAddLayoutElement(scroll.gameObject);
             scrollLe.flexibleHeight = 1f;
             scrollLe.minHeight = 64f;
 
@@ -131,76 +109,66 @@ namespace JoyfulPascal.Desktop.UI
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
                 parent, theme, "EnvironmentModal", 404f, 536f, 4f, 6f, out GameObject rootGo);
-
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Environment & Soundscape", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.EnvCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Environment & Soundscape", out view.EnvCloseButton);
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("EnvScroll", rt, theme, DesktopUiTheme.InputBg, out RectTransform content);
-            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(scroll.gameObject).flexibleHeight = 1f;
             var contentVlg = content.GetComponent<VerticalLayoutGroup>();
             if (contentVlg != null) contentVlg.spacing = 4f;
 
-            DesktopUiTheme.CreateText("PeriodHdr", content, theme, "Work Period (Time-of-Day)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("PeriodHdr", content, theme, "Work Period (Time-of-Day)", DesktopUiTheme.AccentCyan, 11f);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
             {
                 ("Morning", "Morning"), ("Noon", "Noon"), ("Sunset", "Sunset"),
                 ("Night", "Night"), ("Auto", "Auto")
             }, 3, DesktopUiTheme.TextPrimary, view.EnvWorkPeriodButtons);
 
-            DesktopUiTheme.CreateText("WeatherHdr", content, theme, "Weather VFX", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("WeatherHdr", content, theme, "Weather VFX", DesktopUiTheme.AccentCyan, 11f);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
             {
                 ("Clear", "Clear"), ("Light Rain", "Light Rain"), ("Snowflakes", "Snowflakes"),
                 ("Cherry Blossoms", "Cherry Blossoms"), ("Shooting Stars", "Shooting Stars"), ("Fireworks", "Fireworks")
             }, 3, DesktopUiTheme.TextPrimary, view.EnvWeatherButtons);
 
-            view.VisualLabView = view.VisualLabView ?? new VisualLabUiView();
+            view.VisualLabView ??= new VisualLabUiView();
             StudioMoodWeatherBuilder.BuildMoodWeatherCard(content, theme, view.VisualLabView.MoodWeatherView);
             StudioFlowGuardianBuilder.BuildFlowGuardianCard(content, theme, view);
             StudioRealityLockBuilder.BuildRealityLockCard(content, theme, view);
 
-            DesktopUiTheme.CreateText("BackdropHdr", content, theme, "Backdrop Preset", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("BackdropHdr", content, theme, "Backdrop Preset", DesktopUiTheme.AccentRose, 11f);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
             {
-                ("Cozy Study Desk", "Cozy Study Desk"),
-                ("Anime Room", "Anime Room"),
-                ("Studio Stage", "Studio Stage")
+                ("Cozy Study Desk", "Cozy Study Desk"), ("Anime Room", "Anime Room"), ("Studio Stage", "Studio Stage")
             }, 3, DesktopUiTheme.TextPrimary, view.EnvBackdropButtons);
 
-            DesktopUiTheme.CreateText("RoomStagesHdr", content, theme, "3D Room Stages", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("RoomStagesHdr", content, theme, "3D Room Stages", DesktopUiTheme.AccentRose, 11f);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
             {
-                ("Modern Loft", "Modern Loft"),
-                ("Cafe Window", "Cafe Window"),
-                ("Night Balcony", "Night Balcony"),
-                ("Gaussian Splat Room", "Gaussian Splat Room")
+                ("Modern Loft", "Modern Loft"), ("Cafe Window", "Cafe Window"),
+                ("Night Balcony", "Night Balcony"), ("Gaussian Splat Room", "Gaussian Splat Room")
             }, 2, DesktopUiTheme.TextPrimary, view.EnvRoomStageButtons);
 
             view.EnvRoomRealismSlider = DesktopUiTheme.CreateLabeledSlider("EnvRoomRealismSlider", content, theme, "Room Realism Blend", 0f, 1f, 0f, out view.EnvRoomRealismValueText, DesktopUiTheme.AccentRose);
             StudioRelease30DBuilder.BuildGaussianSplatRoomSection(content, theme, view);
 
-            DesktopUiTheme.CreateText("ActivityHdr", content, theme, "Miyuki Activity", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("ActivityHdr", content, theme, "Miyuki Activity", DesktopUiTheme.AccentRose, 11f);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
             {
                 ("Seated Idle", "Idle"), ("Typing / CAD", "TypingCad"), ("Sip Tea", "SipTea"),
                 ("Stretch & Yawn", "StretchYawn"), ("Wave & Sit", "WaveAndSit"), ("ASMR Rest", "DeskHeadRestAsmr")
             }, 3, DesktopUiTheme.AccentCyan, view.EnvActivityButtons);
 
-            DesktopUiTheme.CreateText("DeskSlotsHdr", content, theme, "Study Desk Personalization Slots", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("DeskSlotsHdr", content, theme, "Study Desk Personalization Slots", DesktopUiTheme.AccentCyan, 11f);
             RectTransform deskRow1 = DesktopUiTheme.CreateRow("DeskSlotsRow1", content, 4f, 25f);
-            view.EnvKeepsakeButton = DesktopUiTheme.CreateButton("EnvKeepsakeBtn", deskRow1, theme, "Keepsake: Crystal", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 24f, true, out view.EnvKeepsakeLabel);
-            view.EnvKeepsakeButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.EnvTeacupButton = DesktopUiTheme.CreateButton("EnvTeacupBtn", deskRow1, theme, "Teacup: Porcelain", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, null, 24f, true, out view.EnvTeacupLabel);
-            view.EnvTeacupButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.EnvKeepsakeButton = UiBuilderPrimitives.CreateFlexButton("EnvKeepsakeBtn", deskRow1, theme, "Keepsake: Crystal", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 24f, out view.EnvKeepsakeLabel);
+            view.EnvTeacupButton = UiBuilderPrimitives.CreateFlexButton("EnvTeacupBtn", deskRow1, theme, "Teacup: Porcelain", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, 24f, out view.EnvTeacupLabel);
 
             view.EnvWallArtButton = DesktopUiTheme.CreateButton("EnvWallArtBtn", content, theme, "Wall Art: Academy Crest", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, null, 24f, true, out view.EnvWallArtLabel);
             RectTransform wallArtRow = DesktopUiTheme.CreateRow("WallArtCustomRow", content, 4f, 26f);
             view.EnvWallArtCustomInput = DesktopUiTheme.CreateInputField("EnvWallArtCustomInput", wallArtRow, theme, "Custom wall-art PNG/JPG path...", 10f, false, 26f);
             view.EnvWallArtApplyButton = DesktopUiTheme.CreateButton("EnvWallArtApplyBtn", wallArtRow, theme, "Apply", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 52f, 26f, false, out _);
 
-            DesktopUiTheme.CreateText("AmbientHdr", content, theme, "Ambient Soundscape Layers", 11f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("AmbientHdr", content, theme, "Ambient Soundscape Layers", DesktopUiTheme.AccentEmerald, 11f);
             view.EnvRainSlider = DesktopUiTheme.CreateLabeledSlider("EnvRainSlider", content, theme, "Rain on Window", 0f, 1f, 0f, out view.EnvRainValueText, DesktopUiTheme.AccentCyan);
             view.EnvSnowSlider = DesktopUiTheme.CreateLabeledSlider("EnvSnowSlider", content, theme, "Snow Wind", 0f, 1f, 0f, out view.EnvSnowValueText, DesktopUiTheme.AccentCyan);
             view.EnvChimesSlider = DesktopUiTheme.CreateLabeledSlider("EnvChimesSlider", content, theme, "Wind Chimes", 0f, 1f, 0f, out view.EnvChimesValueText, DesktopUiTheme.AccentRose);
@@ -216,24 +184,16 @@ namespace JoyfulPascal.Desktop.UI
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
                 parent, theme, "PlaylistModal", 396f, 616f, 8f, 5f, out GameObject rootGo);
-
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Lo-Fi & Local Playlist", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.PlaylistCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Lo-Fi & Local Playlist", out view.PlaylistCloseButton);
 
             RectTransform controls = DesktopUiTheme.CreateRow("ControlsRow", rt, 6f, 26f);
-            view.PlaylistShuffleButton = DesktopUiTheme.CreateButton("ShuffleBtn", controls, theme, "Shuffle: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 24f, true, out view.PlaylistShuffleLabel);
-            view.PlaylistShuffleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.PlaylistLoopButton = DesktopUiTheme.CreateButton("LoopBtn", controls, theme, "Loop: Playlist", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 24f, true, out view.PlaylistLoopLabel);
-            view.PlaylistLoopButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlaylistShuffleButton = UiBuilderPrimitives.CreateFlexButton("ShuffleBtn", controls, theme, "Shuffle: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 24f, out view.PlaylistShuffleLabel);
+            view.PlaylistLoopButton = UiBuilderPrimitives.CreateFlexButton("LoopBtn", controls, theme, "Loop: Playlist", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 24f, out view.PlaylistLoopLabel);
             view.PlaylistRescanButton = DesktopUiTheme.CreateButton("RescanBtn", controls, theme, "Rescan", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 62f, 24f, true, out _);
 
             RectTransform danceRow = DesktopUiTheme.CreateRow("DanceRow", rt, 6f, 26f);
-            view.PlaylistDanceButton = DesktopUiTheme.CreateButton("PlaylistDanceBtn", danceRow, theme, "Dance Mode", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, null, 24f, true, out view.PlaylistDanceLabel);
-            view.PlaylistDanceButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.PlaylistDanceStageButton = DesktopUiTheme.CreateButton("PlaylistDanceStageBtn", danceRow, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 24f, true, out view.PlaylistDanceStageLabel);
-            view.PlaylistDanceStageButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlaylistDanceButton = UiBuilderPrimitives.CreateFlexButton("PlaylistDanceBtn", danceRow, theme, "Dance Mode", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 24f, out view.PlaylistDanceLabel);
+            view.PlaylistDanceStageButton = UiBuilderPrimitives.CreateFlexButton("PlaylistDanceStageBtn", danceRow, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 24f, out view.PlaylistDanceStageLabel);
             view.PlaylistDanceImportButton = DesktopUiTheme.CreateButton("PlaylistDanceImportBtn", danceRow, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 92f, 24f, true, out _);
 
             view.PlaylistVolumeSlider = DesktopUiTheme.CreateLabeledSlider("MusicVolSlider", rt, theme, "Music Volume (auto-ducks on speech)", 0f, 1f, 0.48f, out view.PlaylistVolumeValueText, DesktopUiTheme.AccentRose);
@@ -243,7 +203,7 @@ namespace JoyfulPascal.Desktop.UI
             StudioSleepSanctuaryBuilder.BuildSleepSanctuaryCard(rt, theme, view);
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("PlaylistScroll", rt, theme, DesktopUiTheme.InputBg, out view.PlaylistTracksContent);
-            LayoutElement scrollLe = scroll.gameObject.AddComponent<LayoutElement>();
+            LayoutElement scrollLe = UiBuilderPrimitives.GetOrAddLayoutElement(scroll.gameObject);
             scrollLe.flexibleHeight = 1f;
             scrollLe.minHeight = 84f;
 

@@ -15,7 +15,7 @@ namespace JoyfulPascal.Desktop.UI
     /// <see cref="SleepSanctuaryService"/> via <c>CompanionContext.TryGetService</c> so
     /// <see cref="DesktopUiControllerContext"/> gains zero lines.
     /// </summary>
-    internal sealed class PlaylistSleepSanctuarySection : IDisposable
+    internal sealed class PlaylistSleepSanctuarySection : IUiSectionController
     {
         private sealed class PendingUiUpdate
         {

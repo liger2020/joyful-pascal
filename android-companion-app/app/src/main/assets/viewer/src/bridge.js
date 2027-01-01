@@ -3,6 +3,7 @@
  * @module bridge
  */
 import * as THREE from 'three';
+import { normalizeToken } from './mathAndDisposeUtils.js';
 import {
   viewerState,
   morphTargetsCurrent,
@@ -350,12 +351,8 @@ export function createCompanionBridge() {
       viewerState.cameraTransitionTimer = 0.85;
     },
 
-    setCameraView(preset) {
-      this.setCameraPreset(preset);
-    },
-
     setEnvironmentPreset(preset) {
-      if (String(preset || '').trim().toLowerCase().replace(/[\s_-]+/g, '') === 'ardeskmode') {
+      if (normalizeToken(preset) === 'ardeskmode') {
         clearHoloChalkPointing();
       }
       applyEnvironmentPreset(preset);
@@ -472,7 +469,7 @@ export function createCompanionBridge() {
 
     setActivity(activity) {
       viewerState.hasExplicitActivity = true;
-      if (String(activity || '').trim().toLowerCase().replace(/[\s_-]+/g, '') === 'asmrheadrest') {
+      if (normalizeToken(activity) === 'asmrheadrest') {
         cancelArWalk(true);
         clearTransientInteractivePlay(false);
         clearHoloChalkPointing();

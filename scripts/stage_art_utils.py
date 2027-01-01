@@ -13,8 +13,15 @@ import math
 import os
 import shutil
 import struct
+import sys
 import zlib
 from typing import Sequence
+
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from io_utils import clear_scene  # noqa: E402, F401
 
 try:
     import bmesh
@@ -39,17 +46,8 @@ def u2b(x_u: float, y_u: float, z_u: float) -> Vector:
     return Vector((-x_u, -z_u, y_u))
 
 
-def clear_scene() -> None:
-    for o in list(bpy.data.objects):
-        bpy.data.objects.remove(o, do_unlink=True)
-    for m in list(bpy.data.meshes):
-        bpy.data.meshes.remove(m)
-    for mat in list(bpy.data.materials):
-        bpy.data.materials.remove(mat)
-    for lgt in list(bpy.data.lights):
-        bpy.data.lights.remove(lgt)
-    for img in list(bpy.data.images):
-        bpy.data.images.remove(img)
+def b2u(v_bl: Vector) -> Vector:
+    return Vector((-v_bl.x, v_bl.z, -v_bl.y))
 
 
 def save_png_numpy(path: str, arr_u8: np.ndarray) -> str:
@@ -461,6 +459,9 @@ def _orient_face_normal_bl(face, desired_dir_bl: Vector) -> None:
         face.normal_flip()
 
 
+orient_face_normal_bl = _orient_face_normal_bl
+
+
 def _box_project_uv(bm, uv_layer, faces, uv_scale: float = 1.0) -> None:
     for f in faces:
         f.normal_update()
@@ -528,11 +529,16 @@ def add_cylinder_u(
     height: float,
     segs: int = 24,
     smooth: bool = True,
+    *,
+    cap_ends: bool = True,
+    radial_top_uv: bool | None = None,
+    col_layer=None,
+    outline_alpha: float = 1.0,
 ) -> list:
     c_bl = u2b(base_center_u.x, base_center_u.y + height * 0.5, base_center_u.z)
     ret = bmesh.ops.create_cone(
         bm,
-        cap_ends=True,
+        cap_ends=cap_ends,
         cap_tris=False,
         segments=segs,
         radius1=r_bottom,
@@ -544,7 +550,25 @@ def add_cylinder_u(
     for f in faces:
         f.material_index = mat_idx
         f.smooth = smooth
-    _box_project_uv(bm, uv_layer, faces, uv_scale=2.0)
+    if radial_top_uv is None and col_layer is None:
+        _box_project_uv(bm, uv_layer, faces, uv_scale=2.0)
+    else:
+        max_d = max(0.01, 2.0 * max(r_bottom, r_top))
+        for f in faces:
+            for loop in f.loops:
+                co = loop.vert.co
+                if radial_top_uv:
+                    loop[uv_layer].uv = (
+                        0.5 + (co.x - c_bl.x) / max_d,
+                        0.5 + (co.y - c_bl.y) / max_d,
+                    )
+                else:
+                    loop[uv_layer].uv = (
+                        0.5 + (co.x - c_bl.x) / max_d,
+                        (co.z - (c_bl.z - height * 0.5)) / max(0.01, height),
+                    )
+                if col_layer is not None:
+                    loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
     return faces
 
 
@@ -558,9 +582,14 @@ def add_lathe_u(
     cap_bottom: bool = True,
     cap_top: bool = True,
     smooth: bool = True,
+    *,
+    col_layer=None,
+    outline_alpha: float = 1.0,
+    radial_cap_uv: bool = False,
 ) -> list:
     """Revolves a (radius, y_offset) profile in Unity coords around vertical Y axis."""
     rings = []
+    max_r = max(1e-4, max(r for r, _ in profile))
     for r, y_off in profile:
         ring = []
         for s in range(segs):
@@ -589,6 +618,8 @@ def add_lathe_u(
             u0, u1 = s / segs, (s + 1) / segs
             for li, loop in enumerate(f.loops):
                 loop[uv_layer].uv = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)][li]
+                if col_layer is not None:
+                    loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
             faces.append(f)
 
     if cap_bottom and profile[0][0] > 1e-4:
@@ -596,14 +627,27 @@ def add_lathe_u(
         f.material_index = mat_idx
         _orient_face_normal_bl(f, Vector((0, 0, -1)))
         for loop in f.loops:
-            loop[uv_layer].uv = (0.5, 0.0)
+            if radial_cap_uv:
+                pu = b2u(loop.vert.co)
+                loop[uv_layer].uv = (0.5 + (pu.x - base_u.x) / (2.0 * max_r), 0.5 + (pu.z - base_u.z) / (2.0 * max_r))
+            else:
+                loop[uv_layer].uv = (0.5, 0.0)
+            if col_layer is not None:
+                loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
         faces.append(f)
     if cap_top and profile[-1][0] > 1e-4:
         f = bm.faces.new(list(reversed(rings[-1][0])))
         f.material_index = mat_idx
+        f.smooth = smooth
         _orient_face_normal_bl(f, Vector((0, 0, 1)))
         for loop in f.loops:
-            loop[uv_layer].uv = (0.5, 1.0)
+            if radial_cap_uv:
+                pu = b2u(loop.vert.co)
+                loop[uv_layer].uv = (0.5 + (pu.x - base_u.x) / (2.0 * max_r), 0.5 + (pu.z - base_u.z) / (2.0 * max_r))
+            else:
+                loop[uv_layer].uv = (0.5, 1.0)
+            if col_layer is not None:
+                loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
         faces.append(f)
     return faces
 
@@ -616,7 +660,13 @@ def add_curved_tube_u(
     radii: Sequence[float],
     segs: int = 12,
     cap_ends: bool = True,
+    *,
+    cap_end: bool | None = None,
+    uv_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0),
+    col_layer=None,
+    outline_alpha: float = 1.0,
 ) -> list:
+    do_cap = cap_ends if cap_end is None else cap_end
     pts_bl = [u2b(p.x, p.y, p.z) for p in pts_u]
     rings = []
     prev_up = Vector((0.0, 0.0, 1.0))
@@ -640,24 +690,36 @@ def add_curved_tube_u(
             ring.append(bm.verts.new(p + offset))
         rings.append(ring)
 
+    u0_b, v0_b, u1_b, v1_b = uv_box
+    u_mid, v_mid = 0.5 * (u0_b + u1_b), 0.5 * (v0_b + v1_b)
+    n_seg_len = max(1, len(rings) - 1) if uv_box != (0.0, 0.0, 1.0, 1.0) or col_layer is not None else len(rings)
     faces = []
     for i in range(len(rings) - 1):
         r0, r1 = rings[i], rings[i + 1]
+        va = v0_b + (i / n_seg_len) * (v1_b - v0_b)
+        vb = v0_b + ((i + 1) / n_seg_len) * (v1_b - v0_b)
         for s in range(segs):
             sn = (s + 1) % segs
+            ua = u0_b + (s / segs) * (u1_b - u0_b)
+            ub = u0_b + ((s + 1) / segs) * (u1_b - u0_b)
             f = bm.faces.new([r0[s], r0[sn], r1[sn], r1[s]])
             f.material_index = mat_idx
             f.smooth = True
             for li, loop in enumerate(f.loops):
-                loop[uv_layer].uv = [(s / segs, i / len(rings)), ((s + 1) / segs, i / len(rings)),
-                                     ((s + 1) / segs, (i + 1) / len(rings)), (s / segs, (i + 1) / len(rings))][li]
+                loop[uv_layer].uv = [(ua, va), (ub, va), (ub, vb), (ua, vb)][li]
+                if col_layer is not None:
+                    loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
             faces.append(f)
-    if cap_ends:
-        f0 = bm.faces.new(list(reversed(rings[0])))
-        f0.material_index = mat_idx
-        f1 = bm.faces.new(list(rings[-1]))
-        f1.material_index = mat_idx
-        faces.extend([f0, f1])
+    if do_cap and len(rings) > 0:
+        for ring_verts in (list(reversed(rings[0])), list(rings[-1])):
+            fc = bm.faces.new(ring_verts)
+            fc.material_index = mat_idx
+            fc.smooth = True
+            for loop in fc.loops:
+                loop[uv_layer].uv = (u_mid, v_mid)
+                if col_layer is not None:
+                    loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
+            faces.append(fc)
     return faces
 
 
@@ -728,15 +790,36 @@ def add_uv_sphere_u(
     return faces
 
 
-def add_quad_u(bm, uv_layer, mat_idx: int, p0_u: Vector, p1_u: Vector, p2_u: Vector, p3_u: Vector, normal_hint_u: Vector | None = None):
+def add_quad_u(
+    bm,
+    uv_layer,
+    mat_idx: int,
+    p0_u: Vector,
+    p1_u: Vector,
+    p2_u: Vector,
+    p3_u: Vector,
+    normal_hint_u: Vector | None = None,
+    *,
+    uv_min: tuple[float, float] = (0.0, 0.0),
+    uv_max: tuple[float, float] = (1.0, 1.0),
+    col_layer=None,
+    outline_alpha: float = 1.0,
+):
     vs = [bm.verts.new(u2b(p.x, p.y, p.z)) for p in (p0_u, p1_u, p2_u, p3_u)]
-    uv_map = {vs[0]: (0.0, 0.0), vs[1]: (1.0, 0.0), vs[2]: (1.0, 1.0), vs[3]: (0.0, 1.0)}
+    uv_map = {
+        vs[0]: (uv_min[0], uv_min[1]),
+        vs[1]: (uv_max[0], uv_min[1]),
+        vs[2]: (uv_max[0], uv_max[1]),
+        vs[3]: (uv_min[0], uv_max[1]),
+    }
     f = bm.faces.new(vs)
     f.material_index = mat_idx
     if normal_hint_u is not None:
         _orient_face_normal_bl(f, u2b(normal_hint_u.x, normal_hint_u.y, normal_hint_u.z))
     for loop in f.loops:
         loop[uv_layer].uv = uv_map[loop.vert]
+        if col_layer is not None:
+            loop[col_layer] = (1.0, 1.0, 1.0, outline_alpha)
     return f
 
 
@@ -943,12 +1026,14 @@ def create_mesh_obj(
     bm,
     materials: Sequence[bpy.types.Material],
     parent=None,
-    loc_u: Vector = Vector((0, 0, 0)),
+    loc_u: Vector | None = Vector((0, 0, 0)),
     recalc_normals: bool = True,
+    triangulate: bool = True,
 ) -> bpy.types.Object:
     if recalc_normals:
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bmesh.ops.triangulate(bm, faces=bm.faces)
+    if triangulate:
+        bmesh.ops.triangulate(bm, faces=bm.faces)
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
@@ -958,7 +1043,8 @@ def create_mesh_obj(
     bpy.context.collection.objects.link(obj)
     if parent is not None:
         obj.parent = parent
-    obj.location = u2b(loc_u.x, loc_u.y, loc_u.z)
+    if loc_u is not None:
+        obj.location = u2b(loc_u.x, loc_u.y, loc_u.z)
     return obj
 
 

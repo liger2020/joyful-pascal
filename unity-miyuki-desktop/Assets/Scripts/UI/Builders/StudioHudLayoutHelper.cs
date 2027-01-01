@@ -1,14 +1,176 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace JoyfulPascal.Desktop.UI
 {
     /// <summary>
-    /// Layout helpers for Studio HUD corner stacks, bottom-center overlay stacking,
-    /// and canvas-clamped hover tooltips. Strictly free of Win32 P/Invoke.
+    /// Layout helpers for Studio HUD corner stacks, anchored frosted bars/pills,
+    /// Pomodoro ring visual, bottom-center overlay stacking, and canvas-clamped hover tooltips.
+    /// Strictly free of native interop.
     /// </summary>
     internal static class StudioHudLayoutHelper
     {
+        internal static Image CreateAnchoredFrostedPanel(
+            string name,
+            Transform parent,
+            DesktopUiThemeResources theme,
+            Vector2 anchorAndPivot,
+            Vector2 anchoredPosition,
+            Vector2 sizeDelta,
+            float cornerRadius = 18f,
+            float blurRadius = 6f,
+            Color? frostTint = null,
+            Color? borderColor = null,
+            bool raycastTarget = true,
+            bool blockAvatarDrag = true,
+            bool addCanvasGroup = false,
+            bool attachSpring = false)
+        {
+            Image panel = DesktopUiTheme.CreateFrostedPanel(
+                name,
+                parent,
+                theme,
+                frostTint ?? DesktopUiTheme.FrostedGlassBg,
+                borderColor ?? DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: cornerRadius,
+                blurRadius: blurRadius,
+                raycastTarget: raycastTarget,
+                blockAvatarDrag: blockAvatarDrag);
+
+            RectTransform rt = panel.rectTransform;
+            rt.anchorMin = anchorAndPivot;
+            rt.anchorMax = anchorAndPivot;
+            rt.pivot = anchorAndPivot;
+            rt.anchoredPosition = anchoredPosition;
+            rt.sizeDelta = sizeDelta;
+
+            if (addCanvasGroup && panel.GetComponent<CanvasGroup>() == null)
+            {
+                panel.gameObject.AddComponent<CanvasGroup>();
+            }
+            if (attachSpring)
+            {
+                DesktopUiTheme.AttachSpringPanel(panel.gameObject);
+            }
+            return panel;
+        }
+
+        internal static Image CreateFrostedHorizontalBar(
+            string name,
+            Transform parent,
+            DesktopUiThemeResources theme,
+            Vector2 anchorAndPivot,
+            Vector2 anchoredPosition,
+            Vector2 sizeDelta,
+            float cornerRadius,
+            float blurRadius,
+            RectOffset padding,
+            float spacing,
+            TextAnchor childAlignment = TextAnchor.MiddleCenter,
+            bool childForceExpandWidth = false,
+            bool childForceExpandHeight = true,
+            Color? frostTint = null,
+            Color? borderColor = null,
+            bool blockAvatarDrag = true,
+            bool addCanvasGroup = true)
+        {
+            Image bar = CreateAnchoredFrostedPanel(
+                name, parent, theme, anchorAndPivot, anchoredPosition, sizeDelta,
+                cornerRadius, blurRadius, frostTint, borderColor,
+                raycastTarget: true, blockAvatarDrag: blockAvatarDrag, addCanvasGroup: addCanvasGroup);
+            UiBuilderPrimitives.ConfigureHorizontalLayout(
+                bar.gameObject, spacing, padding, childAlignment, childForceExpandWidth, childForceExpandHeight);
+            return bar;
+        }
+
+        internal static Button CreateTopLeftQuickPill(
+            string panelName,
+            string labelName,
+            Transform parent,
+            DesktopUiThemeResources theme,
+            string label,
+            Color frostTint,
+            Color accentColor,
+            float anchoredX,
+            float width,
+            out GameObject rootGo,
+            out RectTransform rect,
+            out CanvasGroup group,
+            out TextMeshProUGUI labelText,
+            float anchoredY = 0f,
+            float fontSize = 11f,
+            float labelPadX = 8f)
+        {
+            Image pill = CreateAnchoredFrostedPanel(
+                panelName, parent, theme, new Vector2(0f, 1f),
+                new Vector2(anchoredX, anchoredY), new Vector2(width, 30f),
+                cornerRadius: 15f, blurRadius: 4f, frostTint: frostTint, borderColor: accentColor,
+                raycastTarget: true, blockAvatarDrag: false, addCanvasGroup: true);
+
+            rect = pill.rectTransform;
+            rootGo = pill.gameObject;
+            group = pill.GetComponent<CanvasGroup>();
+
+            var btn = pill.gameObject.AddComponent<Button>();
+            btn.targetGraphic = pill;
+            btn.navigation = new Navigation { mode = Navigation.Mode.None };
+
+            labelText = DesktopUiTheme.CreateText(
+                labelName, rect, theme, label, fontSize, accentColor,
+                TextAlignmentOptions.Center, FontStyles.Bold);
+            DesktopUiTheme.StretchFill(labelText.rectTransform, labelPadX, 2f);
+            return btn;
+        }
+
+        internal static void BuildPomodoroRingVisual(Transform topRow, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            RectTransform ringHolder = DesktopUiTheme.CreateRect("PomodoroRing", topRow);
+            var ringLe = ringHolder.gameObject.AddComponent<LayoutElement>();
+            ringLe.preferredWidth = 74f;
+            ringLe.preferredHeight = 74f;
+            ringLe.minWidth = 74f;
+            ringLe.minHeight = 74f;
+
+            var trackImg = ringHolder.gameObject.AddComponent<Image>();
+            trackImg.sprite = theme.RingTrackSprite ?? theme.CircleSprite;
+            trackImg.type = Image.Type.Simple;
+            trackImg.color = new Color(1f, 1f, 1f, 0.16f);
+            trackImg.raycastTarget = false;
+
+            RectTransform arcRt = DesktopUiTheme.CreateRect("ProgressArc", ringHolder);
+            DesktopUiTheme.StretchFill(arcRt);
+            var arcImg = arcRt.gameObject.AddComponent<Image>();
+            arcImg.sprite = theme.RingSprite ?? theme.CircleSprite;
+            arcImg.type = Image.Type.Filled;
+            arcImg.fillMethod = Image.FillMethod.Radial360;
+            arcImg.fillOrigin = (int)Image.Origin360.Top;
+            arcImg.fillClockwise = true;
+            arcImg.fillAmount = 1f;
+            arcImg.color = DesktopUiTheme.AccentRose;
+            arcImg.raycastTarget = false;
+            view.StudioPomoProgressArc = arcImg;
+
+            RectTransform tipRt = DesktopUiTheme.CreateRect("RingTipGlow", ringHolder);
+            tipRt.anchorMin = new Vector2(0.5f, 0.5f);
+            tipRt.anchorMax = new Vector2(0.5f, 0.5f);
+            tipRt.pivot = new Vector2(0.5f, 0.5f);
+            tipRt.sizeDelta = new Vector2(11f, 11f);
+            tipRt.anchoredPosition = new Vector2(0f, 32f);
+            var tipImg = tipRt.gameObject.AddComponent<Image>();
+            tipImg.sprite = theme.CircleSprite;
+            tipImg.color = new Color(1f, 0.88f, 0.96f, 0.92f);
+            tipImg.raycastTarget = false;
+            view.StudioPomoTipGlowRect = tipRt;
+            view.StudioPomoTipGlowImage = tipImg;
+
+            view.StudioPomoTimeText = DesktopUiTheme.CreateText(
+                "TimeText", ringHolder, theme, "25:00", 15.5f, DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.Center, FontStyles.Bold, tabularNumerals: true,
+                materialPreset: theme.SdfShadowPresetMaterial);
+            DesktopUiTheme.StretchFill(view.StudioPomoTimeText.rectTransform, 4f, 4f);
+        }
+
         internal static void BuildHudLayoutStacks(
             RectTransform contentRoot,
             DesktopUiView view,

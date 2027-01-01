@@ -22,7 +22,7 @@ An offline-first, privacy-hardened 3D anime & semi-realistic AI desktop and Andr
 - **Test Infrastructure & Verification Commands:** [TEST_INFRA.md](TEST_INFRA.md)
 - **Third-Party Licenses & Attribution Notices:** [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - **Workspace Guardrails:** [AGENTS.md](AGENTS.md)
-- **Security & Architecture Plans:** [docs/ARCHITECTURE_HARDENING_PLAN.md](docs/ARCHITECTURE_HARDENING_PLAN.md), [docs/ANIMATION_2_0_PLAN.md](docs/ANIMATION_2_0_PLAN.md)
+- **Archived Architecture & Motion Plans:** [docs/archive/ARCHITECTURE_HARDENING_PLAN.md](docs/archive/ARCHITECTURE_HARDENING_PLAN.md), [docs/archive/ANIMATION_2_0_PLAN.md](docs/archive/ANIMATION_2_0_PLAN.md)
 
 ## Quick Start
 

@@ -24,6 +24,8 @@ namespace JoyfulPascal.Desktop.UI
         private int _activeSubTab; // 0 = QR Pair, 1 = Mesh Peers & Widget
         private float _miniWidgetRefreshAccum;
         private bool _suppressMeshEvents;
+        private bool _subscribed;
+        private bool _disposed;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.LanSync;
         public GameObject RootObject => _ctx?.View?.LanSyncModalRoot;
@@ -134,9 +136,13 @@ namespace JoyfulPascal.Desktop.UI
                 });
             }
 
-            _ctx.EventBus?.Subscribe<LanMeshStateChangedEvent>(HandleLanMeshStateChanged);
-            _ctx.EventBus?.Subscribe<WindowsMiniWidgetStateEvent>(HandleMiniWidgetStateChanged);
-            _ctx.EventBus?.Subscribe<TrayQuickActionRequestedEvent>(HandleTrayQuickAction);
+            if (!_subscribed && _ctx.EventBus != null)
+            {
+                _ctx.EventBus.Subscribe<LanMeshStateChangedEvent>(HandleLanMeshStateChanged);
+                _ctx.EventBus.Subscribe<WindowsMiniWidgetStateEvent>(HandleMiniWidgetStateChanged);
+                _ctx.EventBus.Subscribe<TrayQuickActionRequestedEvent>(HandleTrayQuickAction);
+                _subscribed = true;
+            }
 
             _quietPulseSection = new LanQuietPulseSection(_ctx);
             _quietPulseSection.Bind(view);
@@ -200,11 +206,17 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             _quietPulseSection?.Dispose();
             _quietPulseSection = null;
-            _ctx?.EventBus?.Unsubscribe<LanMeshStateChangedEvent>(HandleLanMeshStateChanged);
-            _ctx?.EventBus?.Unsubscribe<WindowsMiniWidgetStateEvent>(HandleMiniWidgetStateChanged);
-            _ctx?.EventBus?.Unsubscribe<TrayQuickActionRequestedEvent>(HandleTrayQuickAction);
+            if (_subscribed && _ctx?.EventBus != null)
+            {
+                _ctx.EventBus.Unsubscribe<LanMeshStateChangedEvent>(HandleLanMeshStateChanged);
+                _ctx.EventBus.Unsubscribe<WindowsMiniWidgetStateEvent>(HandleMiniWidgetStateChanged);
+                _ctx.EventBus.Unsubscribe<TrayQuickActionRequestedEvent>(HandleTrayQuickAction);
+                _subscribed = false;
+            }
         }
 
         public void HandleLanSyncStateChanged(LanSyncStateChangedEvent evt)

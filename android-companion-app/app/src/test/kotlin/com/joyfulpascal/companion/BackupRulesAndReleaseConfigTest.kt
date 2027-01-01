@@ -100,8 +100,12 @@ class BackupRulesAndReleaseConfigTest {
       proguardText.contains("-keep enum com.joyfulpascal.companion.data.MemoryCategory")
     )
     assertTrue(
-      "Proguard must keep MiyukiQuickWidgetProvider",
-      proguardText.contains("-keep class com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider")
+      "Proguard must keep MiyukiGlanceWidget",
+      proguardText.contains("-keep class com.joyfulpascal.companion.widget.MiyukiGlanceWidget")
+    )
+    assertTrue(
+      "Proguard must keep MiyukiGlanceWidgetReceiver",
+      proguardText.contains("-keep class com.joyfulpascal.companion.widget.MiyukiGlanceWidgetReceiver")
     )
 
     val webViewFile = resolveAppFile("src/main/kotlin/com/joyfulpascal/companion/ui/components/VrmWebViewViewport.kt")

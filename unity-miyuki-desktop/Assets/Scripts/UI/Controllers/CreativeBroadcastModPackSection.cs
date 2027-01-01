@@ -15,7 +15,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Collaborator owned by <see cref="CreativeStudioController"/> managing Tab 3
     /// ("OBS Virtual Camera Output" &amp; "Creator Mod Packs").
     /// </summary>
-    internal sealed class CreativeBroadcastModPackSection
+    internal sealed class CreativeBroadcastModPackSection : IUiSectionController
     {
         private static readonly AudioStemKind[] AllStems =
         {
@@ -28,6 +28,7 @@ namespace JoyfulPascal.Desktop.UI
         private readonly DesktopUiControllerContext _ctx;
         private readonly List<Action> _busUnsubs = new List<Action>(3);
         private bool _hasProbedDriver;
+        private bool _disposed;
         private float _stemUiRefreshTimer;
 
         public CreativeBroadcastModPackSection(DesktopUiControllerContext context)
@@ -71,19 +72,20 @@ namespace JoyfulPascal.Desktop.UI
                 kvp.Value?.onClick.AddListener(() => OnCycleStemDevice(kind));
             }
 
+            UnsubscribeBusEvents();
             if (_ctx.EventBus != null)
             {
                 Action<VirtualCameraStateChangedEvent> onVcam = _ =>
                 {
-                    if (_ctx != null && !_ctx.IsShutdown) SyncVirtualCameraControls();
+                    if (!_disposed && _ctx != null && !_ctx.IsShutdown) SyncVirtualCameraControls();
                 };
                 Action<AudioStemStateChangedEvent> onStem = _ =>
                 {
-                    if (_ctx != null && !_ctx.IsShutdown) SyncAudioStemControls();
+                    if (!_disposed && _ctx != null && !_ctx.IsShutdown) SyncAudioStemControls();
                 };
                 Action<CreatorModPacksChangedEvent> onPacks = _ =>
                 {
-                    if (_ctx != null && !_ctx.IsShutdown) SyncModPacks(rebuildList: true);
+                    if (!_disposed && _ctx != null && !_ctx.IsShutdown) SyncModPacks(rebuildList: true);
                 };
                 _ctx.EventBus.Subscribe(onVcam);
                 _ctx.EventBus.Subscribe(onStem);
@@ -112,6 +114,13 @@ namespace JoyfulPascal.Desktop.UI
         }
 
         public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            UnsubscribeBusEvents();
+        }
+
+        private void UnsubscribeBusEvents()
         {
             for (int i = 0; i < _busUnsubs.Count; i++)
             {

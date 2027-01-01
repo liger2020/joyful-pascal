@@ -130,21 +130,6 @@ namespace JoyfulPascal.Miyuki.Core
         }
     }
 
-    /// <summary>
-    /// Strictly ephemeral RAM-only LAN payload relayed between Android Health Connect / phone
-    /// and Desktop Sleep Sanctuary over U18 v3 encrypted LAN Mesh. Never saved to disk.
-    /// Contains ONLY an anonymized scalar [0, 1] and timestamp (zero raw HR/HRV/PII).
-    /// </summary>
-    [Serializable]
-    public sealed class SleepSanctuaryEphemeralLanScalar
-    {
-        public int schemaVersion = 1;
-        public float relaxationIndex01 = SleepSanctuarySolver.UnavailableBioScalar;
-        public int sourceKind = (int)SleepBioSourceKind.LanHrvScalar;
-        public long sentAtUtcMs;
-        public int ttlMs = 45000;
-    }
-
     public readonly struct SleepSanctuaryEvaluation
     {
         public readonly SleepSanctuaryStage Stage;

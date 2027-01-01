@@ -67,16 +67,18 @@ def test_arc06_android_version_parity_readme_links_and_third_party_notices() -> 
 
 
 def test_arc02_arc04_arc05_decomposition_logging_and_repo_hygiene() -> None:
-    # ARC-02: Shared Bridge helpers exist and are used by both Desktop & Studio MiyukiUnityBridge
+    # ARC-02: Shared Bridge helpers exist and are used by consolidated Core MiyukiUnityBridgeBase
     core_rt = REPO_ROOT / "packages-shared/com.joyfulpascal.miyuki.core/Runtime"
     assert (core_rt / "BridgeCleanCaptureHelper.cs").is_file()
     assert (core_rt / "BridgePoseFreezeHelper.cs").is_file()
+    base_bridge = (core_rt / "MiyukiUnityBridgeBase.cs").read_text(encoding="utf-8")
+    assert "BridgeCleanCaptureHelper." in base_bridge, "MiyukiUnityBridgeBase must delegate to BridgeCleanCaptureHelper"
+    assert "BridgePoseFreezeHelper." in base_bridge, "MiyukiUnityBridgeBase must delegate to BridgePoseFreezeHelper"
 
     desktop_bridge = (REPO_ROOT / "unity-miyuki-desktop/Assets/Scripts/Avatar/MiyukiUnityBridge.cs").read_text(encoding="utf-8")
     studio_bridge = (REPO_ROOT / "unity-miyuki-studio/Assets/Scripts/MiyukiUnityBridge.cs").read_text(encoding="utf-8")
     for name, src in (("Desktop", desktop_bridge), ("Studio", studio_bridge)):
-        assert "BridgeCleanCaptureHelper." in src, f"{name} MiyukiUnityBridge must delegate to BridgeCleanCaptureHelper"
-        assert "BridgePoseFreezeHelper." in src, f"{name} MiyukiUnityBridge must delegate to BridgePoseFreezeHelper"
+        assert "class MiyukiUnityBridge : MiyukiUnityBridgeBase" in src, f"{name} MiyukiUnityBridge must inherit MiyukiUnityBridgeBase"
 
     # ARC-02: MainScreenViewModel split into focused state delegates
     vm_dir = REPO_ROOT / "android-companion-app/app/src/main/kotlin/com/joyfulpascal/companion/ui/main"

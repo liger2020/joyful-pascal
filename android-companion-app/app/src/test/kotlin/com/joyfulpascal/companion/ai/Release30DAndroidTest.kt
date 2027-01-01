@@ -23,7 +23,7 @@ import com.joyfulpascal.companion.ui.components.VrmViewportController
 import com.joyfulpascal.companion.ui.main.MainScreenViewModel
 import com.joyfulpascal.companion.voice.MiyukiSingingController
 import com.joyfulpascal.companion.voice.SingingPcmSynthesizer
-import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
+import com.joyfulpascal.companion.widget.MiyukiWidgetActions
 import com.joyfulpascal.companion.widget.WidgetCompanionSummary
 import com.joyfulpascal.companion.widget.WidgetSummaryCache
 import java.io.ByteArrayInputStream
@@ -573,10 +573,10 @@ class Release30DAndroidTest {
 
     // Strict widget action whitelist
     for (valid in listOf("chat", "voice", "soundscape", "photo_diary", " CHAT ", "Photo_Diary")) {
-      assertNotNull("Expected valid action for '$valid'", MiyukiQuickWidgetProvider.sanitizeWidgetAction(valid))
+      assertNotNull("Expected valid action for '$valid'", MiyukiWidgetActions.sanitizeWidgetAction(valid))
     }
     for (invalid in listOf(null, "", "admin", "delete_all", "../chat", "javascript:alert(1)")) {
-      assertNull("Expected rejection for '$invalid'", MiyukiQuickWidgetProvider.sanitizeWidgetAction(invalid))
+      assertNull("Expected rejection for '$invalid'", MiyukiWidgetActions.sanitizeWidgetAction(invalid))
     }
 
     // MainActivity.consumeValidatedWidgetAction consumes extra once via removeExtra
@@ -586,7 +586,7 @@ class Release30DAndroidTest {
 
     val hostileIntent = FakeWidgetIntent(extraAction = "drop_table")
     assertNull(MainActivity.consumeValidatedWidgetAction(hostileIntent))
-    assertTrue("removeExtra must still be invoked on invalid extra", fakeIntent.removedKeys.contains(MiyukiQuickWidgetProvider.EXTRA_WIDGET_ACTION))
+    assertTrue("removeExtra must still be invoked on invalid extra", fakeIntent.removedKeys.contains(MiyukiWidgetActions.EXTRA_WIDGET_ACTION))
 
     // URI path validation: accept single-segment miyuki-widget://action/<token>, reject multi-segment
     assertEquals("voice", MainActivity.parseValidatedWidgetUri("miyuki-widget", "action", listOf("voice")))
@@ -653,7 +653,7 @@ class Release30DAndroidTest {
 
   private class FakeWidgetIntent(extraAction: String?) : Intent() {
     private val extrasMap = LinkedHashMap<String, String>().apply {
-      if (extraAction != null) put(MiyukiQuickWidgetProvider.EXTRA_WIDGET_ACTION, extraAction)
+      if (extraAction != null) put(MiyukiWidgetActions.EXTRA_WIDGET_ACTION, extraAction)
     }
     val removedKeys = mutableListOf<String>()
     private var fakeData: Uri? = null

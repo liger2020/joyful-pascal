@@ -11,6 +11,13 @@ namespace JoyfulPascal.Desktop.UI
     /// </summary>
     internal static class StudioFeatureModalsBuilder
     {
+        private static readonly (string label, LlmBackendKind kind)[] WizardBackends =
+        {
+            ("LM Studio", LlmBackendKind.LmStudio),
+            ("Ollama", LlmBackendKind.Ollama),
+            ("llama.cpp", LlmBackendKind.LlamaCpp)
+        };
+
         /// <summary>
         /// Builds the Hybrid Wardrobe &amp; External .vrm Closet modal.
         /// </summary>
@@ -18,50 +25,38 @@ namespace JoyfulPascal.Desktop.UI
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
                 parent, theme, "WardrobeModal", 404f, 536f, 4f, 6f, out GameObject rootGo);
-
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Wardrobe 2.0 & Fabric Studio", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.WardrobeCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Wardrobe 2.0 & Fabric Studio", out view.WardrobeCloseButton);
 
             ScrollRect mainScroll = DesktopUiTheme.CreateScrollView("WardrobeMainScroll", rt, theme, DesktopUiTheme.InputBg, out RectTransform body);
-            LayoutElement scrollLe = mainScroll.gameObject.AddComponent<LayoutElement>();
+            LayoutElement scrollLe = UiBuilderPrimitives.GetOrAddLayoutElement(mainScroll.gameObject);
             scrollLe.flexibleHeight = 1f;
             scrollLe.minHeight = 200f;
             var bodyVlg = body.GetComponent<VerticalLayoutGroup>();
             if (bodyVlg != null) bodyVlg.spacing = 4f;
 
-            DesktopUiTheme.CreateText("BuiltInHdr", body, theme, "Built-In Outfits (0 ms Swap)", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("BuiltInHdr", body, theme, "Built-In Outfits (0 ms Swap)", DesktopUiTheme.AccentCyan);
             UiBuilderPrimitives.AddButtonGrid(body, theme, new[]
             {
-                ("Honor Uniform", "honor"),
-                ("Study Dress Shirt", "dress_shirt"),
-                ("Cozy Knit", "cozy_knit"),
-                ("Crystal Idol", "crystal_idol")
+                ("Honor Uniform", "honor"), ("Study Dress Shirt", "dress_shirt"),
+                ("Cozy Knit", "cozy_knit"), ("Crystal Idol", "crystal_idol")
             }, 2, DesktopUiTheme.TextPrimary, view.WardrobeOutfitButtons);
 
             RectTransform accRow = DesktopUiTheme.CreateRow("AccRow", body, 4f, 25f);
-            view.WardrobeGlassesButton = DesktopUiTheme.CreateButton("GlassesBtn", accRow, theme, "Study Glasses: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, null, 24f, false, out view.WardrobeGlassesLabel);
-            view.WardrobeGlassesButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.WardrobeHeadphonesButton = DesktopUiTheme.CreateButton("HeadphonesBtn", accRow, theme, "Headphones: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, null, 24f, false, out view.WardrobeHeadphonesLabel);
-            view.WardrobeHeadphonesButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WardrobeGlassesButton = UiBuilderPrimitives.CreateFlexButton("GlassesBtn", accRow, theme, "Study Glasses: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, 24f, out view.WardrobeGlassesLabel, pill: false);
+            view.WardrobeHeadphonesButton = UiBuilderPrimitives.CreateFlexButton("HeadphonesBtn", accRow, theme, "Headphones: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, 24f, out view.WardrobeHeadphonesLabel, pill: false);
 
             RectTransform autoRow = DesktopUiTheme.CreateRow("AutoAttireRow", body, 4f, 24f);
-            view.WardrobeAutoAttireButton = DesktopUiTheme.CreateButton("AutoAttireBtn", autoRow, theme, "Smart Auto-Attire: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, false, out view.WardrobeAutoAttireLabel);
-            view.WardrobeAutoAttireButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WardrobeAutoAttireButton = UiBuilderPrimitives.CreateFlexButton("AutoAttireBtn", autoRow, theme, "Smart Auto-Attire: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 23f, out view.WardrobeAutoAttireLabel, pill: false);
 
             view.WardrobeStudioView = StudioWardrobe20Builder.BuildWardrobe20Section(body, theme, mainScroll);
 
-            DesktopUiTheme.CreateText("ExternalHdr", body, theme, "Saved External .vrm Outfit Slots", 10.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("ExternalHdr", body, theme, "Saved External .vrm Outfit Slots", DesktopUiTheme.AccentEmerald);
             RectTransform slotActions = DesktopUiTheme.CreateRow("SlotActionsRow", body, 6f, 25f);
-            view.WardrobeImportVrmButton = DesktopUiTheme.CreateButton("ImportVrmBtn", slotActions, theme, "+ Import .vrm", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 24f, true, out _);
-            view.WardrobeImportVrmButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.WardrobeReturnBuiltInButton = DesktopUiTheme.CreateButton("ReturnBuiltInBtn", slotActions, theme, "Built-In Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, null, 24f, true, out _);
-            view.WardrobeReturnBuiltInButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WardrobeImportVrmButton = UiBuilderPrimitives.CreateFlexButton("ImportVrmBtn", slotActions, theme, "+ Import .vrm", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 24f);
+            view.WardrobeReturnBuiltInButton = UiBuilderPrimitives.CreateFlexButton("ReturnBuiltInBtn", slotActions, theme, "Built-In Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 24f);
 
             view.WardrobeStatusText = DesktopUiTheme.CreateText("WardrobeStatus", body, theme, "Active: Academy Honor Uniform (Built-in)", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
-            view.WardrobeStatusText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
-
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.WardrobeStatusText.gameObject).preferredHeight = 16f;
             view.WardrobeSlotsContent = DesktopUiTheme.CreateColumn("WardrobeSlotsColumn", body, 4f);
 
             view.WardrobeModalRoot = rootGo;
@@ -75,65 +70,43 @@ namespace JoyfulPascal.Desktop.UI
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
                 parent, theme, "SetupWizardModal", 404f, 456f, 10f, 6f, out GameObject rootGo);
-
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Setup & Health Wizard", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.SetupWizardCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Setup & Health Wizard", out view.SetupWizardCloseButton);
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("SetupWizardScroll", rt, theme, DesktopUiTheme.InputBg, out RectTransform content);
-            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(scroll.gameObject).flexibleHeight = 1f;
             var contentVlg = content.GetComponent<VerticalLayoutGroup>();
             if (contentVlg != null) contentVlg.spacing = 3f;
 
-            DesktopUiTheme.CreateText("LlmHdr", content, theme, "1. Local LLM Engine (Loopback Only)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("LlmHdr", content, theme, "1. Local LLM Engine (Loopback Only)", DesktopUiTheme.AccentCyan, 11f);
             RectTransform backendRow = DesktopUiTheme.CreateRow("BackendRow", content, 4f, 23f);
             view.WizardBackendButtons.Clear();
-            var backends = new[]
-            {
-                ("LM Studio", LlmBackendKind.LmStudio),
-                ("Ollama", LlmBackendKind.Ollama),
-                ("llama.cpp", LlmBackendKind.LlamaCpp)
-            };
-            for (int i = 0; i < backends.Length; i++)
-            {
-                (string lbl, LlmBackendKind kind) = backends[i];
-                Button b = DesktopUiTheme.CreateButton($"Btn_{kind}", backendRow, theme, lbl, DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 22f, true, out _);
-                b.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                view.WizardBackendButtons[kind] = b;
-            }
+            UiBuilderPrimitives.PopulateChipRow(backendRow, theme, WizardBackends, "Btn_", DesktopUiTheme.TextPrimary, 10f, 22f, view.WizardBackendButtons);
 
             view.WizardModelModeButton = DesktopUiTheme.CreateButton("ModelModeBtn", content, theme, "Model Mode: Fast Chat", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10.5f, null, 22f, true, out view.WizardModelModeLabel);
-            view.WizardLlmStatusText = DesktopUiTheme.CreateText("WizardLlmStatus", content, theme, "LLM: Offline Persona", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
+            view.WizardLlmStatusText = UiBuilderPrimitives.CreateWrappedText("WizardLlmStatus", content, theme, "LLM: Offline Persona", 10.5f, DesktopUiTheme.AccentAmber, FontStyles.Bold);
             view.WizardLlmUrlInput = DesktopUiTheme.CreateInputField("WizardLlmUrlInput", content, theme, "http://127.0.0.1:1234", 11f, false, 24f);
-            view.WizardLlmUrlStatusText = DesktopUiTheme.CreateText("WizardLlmUrlStatus", content, theme, "Valid loopback URL", 9.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, true);
+            view.WizardLlmUrlStatusText = UiBuilderPrimitives.CreateWrappedText("WizardLlmUrlStatus", content, theme, "Valid loopback URL", 9.5f, DesktopUiTheme.AccentEmerald);
             view.WizardDiscoverWarmupButton = DesktopUiTheme.CreateButton("DiscoverWarmupBtn", content, theme, "Discover & Warmup (<500ms)", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, null, 23f, true, out _);
 
-            DesktopUiTheme.CreateText("VoiceHdr", content, theme, "2. Voice TTS Engine (Kokoro / VOICEVOX / SAPI)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("VoiceHdr", content, theme, "2. Voice TTS Engine (Kokoro / VOICEVOX / SAPI)", DesktopUiTheme.AccentCyan, 11f);
             RectTransform voiceRow = DesktopUiTheme.CreateRow("VoiceRow", content, 6f, 24f);
-            view.WizardVoiceStatusText = DesktopUiTheme.CreateText("WizardVoiceStatus", voiceRow, theme, "Voice: EN • Kokoro", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
-            view.WizardVoiceStatusText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WizardVoiceStatusText = UiBuilderPrimitives.CreateWrappedText("WizardVoiceStatus", voiceRow, theme, "Voice: EN • Kokoro", 10.5f, DesktopUiTheme.AccentAmber, FontStyles.Bold);
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.WizardVoiceStatusText.gameObject).flexibleWidth = 1f;
             view.WizardTestVoiceButton = DesktopUiTheme.CreateButton("WizardTestVoiceBtn", voiceRow, theme, "Test Voice", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 88f, 22f, true, out _);
 
-            DesktopUiTheme.CreateText("WhisperHdr", content, theme, "3. Whisper STT & Push-to-Talk", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            view.WizardWhisperStatusText = DesktopUiTheme.CreateText("WizardWhisperStatus", content, theme, "Whisper STT: Idle", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
+            UiBuilderPrimitives.CreateSectionHeader("WhisperHdr", content, theme, "3. Whisper STT & Push-to-Talk", DesktopUiTheme.AccentRose, 11f);
+            view.WizardWhisperStatusText = UiBuilderPrimitives.CreateWrappedText("WizardWhisperStatus", content, theme, "Whisper STT: Idle", 10.5f, DesktopUiTheme.AccentAmber, FontStyles.Bold);
             view.WizardWhisperUrlInput = DesktopUiTheme.CreateInputField("WizardWhisperUrlInput", content, theme, "http://127.0.0.1:8178", 11f, false, 24f);
-            view.WizardWhisperUrlStatusText = DesktopUiTheme.CreateText("WizardWhisperUrlStatus", content, theme, "Valid loopback URL", 9.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, true);
+            view.WizardWhisperUrlStatusText = UiBuilderPrimitives.CreateWrappedText("WizardWhisperUrlStatus", content, theme, "Valid loopback URL", 9.5f, DesktopUiTheme.AccentEmerald);
             view.WizardCheckWhisperButton = DesktopUiTheme.CreateButton("CheckWhisperBtn", content, theme, "Check Whisper", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, null, 22f, true, out _);
             view.WizardPushToTalkToggle = DesktopUiTheme.CreateToggle("WizardPttToggle", content, theme, "Push-to-Talk (Ctrl+Shift+Space) + Barge-In", 11f, false);
 
-            DesktopUiTheme.CreateText("QuietHdr", content, theme, "4. Quiet Companion Reactions", 11f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("QuietHdr", content, theme, "4. Quiet Companion Reactions", DesktopUiTheme.AccentEmerald, 11f);
             view.WizardQuietReactionsToggle = DesktopUiTheme.CreateToggle("WizardQuietToggle", content, theme, "Quiet Focus Stretch & Late-Night Warmth", 11f, false);
-            DesktopUiTheme.CreateText(
-                "WizardTips",
-                content,
-                theme,
+            UiBuilderPrimitives.CreateWrappedText(
+                "WizardTips", content, theme,
                 "Offline Setup Tips: LM Studio (127.0.0.1:1234), Ollama (127.0.0.1:11434), llama.cpp (127.0.0.1:8080), Whisper (127.0.0.1:8178). Zero cloud telemetry.",
-                9.5f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.TopLeft,
-                FontStyles.Normal,
-                wrap: true);
+                9.5f, DesktopUiTheme.TextMuted, alignment: TextAlignmentOptions.TopLeft);
 
             view.SetupWizardRoot = rootGo;
             view.SetupWizardRect = rt;
@@ -149,13 +122,12 @@ namespace JoyfulPascal.Desktop.UI
 
             RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
             TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Memory Mind Map", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(title.gameObject).flexibleWidth = 1f;
             DesktopUiTheme.CreateButton("ScrapbookJumpBtn", header, theme, "Scrapbook", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.5f, 70f, 22f, true, out _);
             view.MemoryMapDistillButton = DesktopUiTheme.CreateButton("DistillNowBtn", header, theme, "Distill Now", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 82f, 22f, true, out _);
             view.MemoryMapCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
 
-            view.MemoryMapStatsText = DesktopUiTheme.CreateText("StatsText", rt, theme, "0 memory blocks  •  Idle distillation: On", 10f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            view.MemoryMapStatsText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
+            view.MemoryMapStatsText = UiBuilderPrimitives.CreateSectionHeader("StatsText", rt, theme, "0 memory blocks  •  Idle distillation: On", DesktopUiTheme.AccentCyan, 10f, preferredHeight: 16f);
 
             RectTransform filterRow = DesktopUiTheme.CreateRow("FilterRow", rt, 4f, 24f);
             view.MemoryMapFilterButtons.Clear();
@@ -163,13 +135,14 @@ namespace JoyfulPascal.Desktop.UI
             for (int i = 0; i < filters.Length; i++)
             {
                 string key = filters[i];
-                Button fBtn = DesktopUiTheme.CreateButton($"Filter_{key}", filterRow, theme, key, i == 0 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg, i == 0 ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary, 9.5f, null, 22f, true, out _);
-                fBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-                view.MemoryMapFilterButtons[key] = fBtn;
+                view.MemoryMapFilterButtons[key] = UiBuilderPrimitives.CreateFlexButton(
+                    $"Filter_{key}", filterRow, theme, key,
+                    i == 0 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg,
+                    i == 0 ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary, 9.5f, 22f);
             }
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("MemoryMapScroll", rt, theme, DesktopUiTheme.InputBg, out view.MemoryMapListContent);
-            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(scroll.gameObject).flexibleHeight = 1f;
 
             RectTransform addRow = DesktopUiTheme.CreateRow("AddMemoryRow", rt, 4f, 28f);
             view.MemoryMapAddCategoryButton = DesktopUiTheme.CreateButton("AddCatBtn", addRow, theme, "Preferences", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, 80f, 28f, true, out view.MemoryMapAddCategoryLabel);
@@ -187,38 +160,27 @@ namespace JoyfulPascal.Desktop.UI
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
                 parent, theme, "McpBridgeModal", 404f, 456f, 10f, 6f, out GameObject rootGo);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Local Tools (MCP) & Briefings", out view.McpCloseButton);
 
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Local Tools (MCP) & Briefings", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.McpCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
-
-            Image consentCard = DesktopUiTheme.CreatePanel("McpConsentCard", rt, theme.RoundedPanelSprite, DesktopUiTheme.AccentRoseSoft, theme.RoundedBorderSprite, DesktopUiTheme.AccentRose, raycastTarget: true);
-            var cVlg = consentCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            cVlg.padding = new RectOffset(8, 8, 6, 6);
-            cVlg.spacing = 4f;
-            cVlg.childForceExpandWidth = true;
-            cVlg.childForceExpandHeight = false;
-            cVlg.childControlWidth = true;
-            cVlg.childControlHeight = true;
-
-            view.McpConsentSummaryText = DesktopUiTheme.CreateText("ConsentSummary", consentCard.transform, theme, "Tool consent requested", 10.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Bold, wrap: true);
+            Image consentCard = UiBuilderPrimitives.CreateFeatureCard(
+                "McpConsentCard", rt, theme, DesktopUiTheme.AccentRose, bgColor: DesktopUiTheme.AccentRoseSoft, raycastTarget: true);
+            view.McpConsentSummaryText = UiBuilderPrimitives.CreateWrappedText(
+                "ConsentSummary", consentCard.transform, theme, "Tool consent requested", 10.5f, DesktopUiTheme.TextPrimary, FontStyles.Bold, TextAlignmentOptions.TopLeft);
             StudioU14InfraBuilder.BuildMcpConsentTaintAndDryRun(consentCard.transform, theme, view);
+
             RectTransform cBtns = DesktopUiTheme.CreateRow("ConsentBtns", consentCard.transform, 4f, 24f);
-            view.McpApproveOnceButton = DesktopUiTheme.CreateButton("ApproveOnceBtn", cBtns, theme, "Approve Once", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, null, 24f, true, out _);
-            view.McpApproveOnceButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.McpAllowReadOnlyButton = DesktopUiTheme.CreateButton("AllowReadOnlyBtn", cBtns, theme, "Allow Read-Only", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 24f, true, out _);
-            view.McpAllowReadOnlyButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.McpApproveOnceButton = UiBuilderPrimitives.CreateFlexButton("ApproveOnceBtn", cBtns, theme, "Approve Once", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, 24f);
+            view.McpAllowReadOnlyButton = UiBuilderPrimitives.CreateFlexButton("AllowReadOnlyBtn", cBtns, theme, "Allow Read-Only", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 24f);
             view.McpDenyButton = DesktopUiTheme.CreateButton("DenyBtn", cBtns, theme, "Deny", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 9.5f, 54f, 24f, true, out _);
             consentCard.gameObject.SetActive(false);
             view.McpConsentCardRoot = consentCard.gameObject;
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("McpScroll", rt, theme, DesktopUiTheme.InputBg, out RectTransform content);
-            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(scroll.gameObject).flexibleHeight = 1f;
             var contentVlg = content.GetComponent<VerticalLayoutGroup>();
             if (contentVlg != null) contentVlg.spacing = 4f;
 
-            DesktopUiTheme.CreateText("PathsHdr", content, theme, "Approved Local Paths (Permission-Gated)", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("PathsHdr", content, theme, "Approved Local Paths (Permission-Gated)", DesktopUiTheme.AccentCyan);
 
             RectTransform icsRow = DesktopUiTheme.CreateRow("IcsRow", content, 4f, 26f);
             view.McpIcsPathInput = DesktopUiTheme.CreateInputField("IcsPathInput", icsRow, theme, "Calendar .ics file path...", 10f, false, 26f);
@@ -233,25 +195,25 @@ namespace JoyfulPascal.Desktop.UI
             view.McpNotesDirInput = DesktopUiTheme.CreateInputField("NotesDirInput", notesRow, theme, "Markdown study notes folder...", 10f, false, 26f);
             view.McpNotesTestButton = DesktopUiTheme.CreateButton("NotesTestBtn", notesRow, theme, "Search", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 70f, 26f, true, out _);
 
-            DesktopUiTheme.CreateText("BriefingHdr", content, theme, "Opt-In Daily Briefings", 10.5f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("BriefingHdr", content, theme, "Opt-In Daily Briefings", DesktopUiTheme.AccentRose);
             view.McpDailyBriefingToggle = DesktopUiTheme.CreateToggle("DailyBriefingToggle", content, theme, "Auto Morning (08:00) & Evening (20:00) Briefings", 10.5f, false);
             RectTransform briefRow = DesktopUiTheme.CreateRow("BriefingRow", content, 6f, 24f);
-            view.McpMorningBriefingButton = DesktopUiTheme.CreateButton("MorningBriefBtn", briefRow, theme, "Morning Briefing", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 24f, true, out _);
-            view.McpMorningBriefingButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.McpEveningBriefingButton = DesktopUiTheme.CreateButton("EveningBriefBtn", briefRow, theme, "Evening Wrap-Up", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, null, 24f, true, out _);
-            view.McpEveningBriefingButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.McpMorningBriefingButton = UiBuilderPrimitives.CreateFlexButton("MorningBriefBtn", briefRow, theme, "Morning Briefing", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 24f);
+            view.McpEveningBriefingButton = UiBuilderPrimitives.CreateFlexButton("EveningBriefBtn", briefRow, theme, "Evening Wrap-Up", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 24f);
 
-            view.McpStatusText = DesktopUiTheme.CreateText("McpStatusText", content, theme, "All local MCP tools default to AskBeforeRun.", 10f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
+            view.McpStatusText = UiBuilderPrimitives.CreateWrappedText("McpStatusText", content, theme, "All local MCP tools default to AskBeforeRun.", 10f, DesktopUiTheme.AccentEmerald);
 
-            RectTransform permHdr = DesktopUiTheme.CreateRow("McpPermHdrRow", content, 4f, 22f);
-            TextMeshProUGUI permTitle = DesktopUiTheme.CreateText("PermHdr", permHdr, theme, "Tool Permissions", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            permTitle.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.McpResetAllPermissionsButton = DesktopUiTheme.CreateButton("McpResetAllPermsBtn", permHdr, theme, "Reset All", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.0f, 64f, 20f, true, out _);
+            UiBuilderPrimitives.CreateHeaderActionRow(
+                "McpPermHdrRow", content, theme,
+                "PermHdr", "Tool Permissions", DesktopUiTheme.AccentAmber,
+                "McpResetAllPermsBtn", "Reset All", DesktopUiTheme.AccentRose, 64f,
+                out view.McpResetAllPermissionsButton, out _,
+                rowSpacing: 4f, rowHeight: 22f, titleFontSize: 10.5f, buttonFontSize: 9.0f, buttonHeight: 20f);
             view.McpPermissionsListContent = DesktopUiTheme.CreateColumn("McpPermissionsList", content, 3f);
 
             StudioU14InfraBuilder.BuildMcpUndoJournalSection(content, theme, view);
 
-            DesktopUiTheme.CreateText("AuditHdr", content, theme, "Recent Tool Audit Log", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("AuditHdr", content, theme, "Recent Tool Audit Log", DesktopUiTheme.AccentCyan);
             view.McpAuditListContent = DesktopUiTheme.CreateColumn("McpAuditList", content, 3f);
 
             view.McpBridgeModalRoot = rootGo;
@@ -265,33 +227,22 @@ namespace JoyfulPascal.Desktop.UI
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
                 parent, theme, "LanSyncModal", 404f, 456f, 10f, 6f, out GameObject rootGo);
+            UiBuilderPrimitives.CreateModalHeader(rt, theme, "Encrypted LAN Sync & Mesh", out view.LanSyncCloseButton);
 
-            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Encrypted LAN Sync & Mesh", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
-            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.LanSyncCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
-
-            // U18: 2-pill sub-tab switcher (QR Pair | Mesh Peers & Widget) + dockable Live Mini-Widget HUD
             StudioLanMeshWidgetBuilder.BuildSubTabSwitcherAndMeshBody(rt, parent, theme, view, out Transform qrParent);
 
             RectTransform statusRow = DesktopUiTheme.CreateRow("StatusRow", qrParent, 6f, 20f);
-            view.LanSyncStatusText = DesktopUiTheme.CreateText("StatusText", statusRow, theme, "Idle — Click Start QR Session", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            view.LanSyncStatusText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-
+            view.LanSyncStatusText = UiBuilderPrimitives.CreateSectionHeader("StatusText", statusRow, theme, "Idle — Click Start QR Session", DesktopUiTheme.AccentCyan);
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.LanSyncStatusText.gameObject).flexibleWidth = 1f;
             view.LanSyncExpiryText = DesktopUiTheme.CreateText("ExpiryText", statusRow, theme, "TTL: --:--", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineRight, FontStyles.Bold, tabularNumerals: true);
-            view.LanSyncExpiryText.gameObject.AddComponent<LayoutElement>().preferredWidth = 84f;
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.LanSyncExpiryText.gameObject).preferredWidth = 84f;
 
             var qrRowGo = new GameObject("QrCenterRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             qrRowGo.transform.SetParent(qrParent, false);
             var qrRowLe = qrRowGo.GetComponent<LayoutElement>();
             qrRowLe.preferredHeight = 178f;
             qrRowLe.minHeight = 178f;
-            var qrRowHlg = qrRowGo.GetComponent<HorizontalLayoutGroup>();
-            qrRowHlg.childAlignment = TextAnchor.MiddleCenter;
-            qrRowHlg.childForceExpandWidth = false;
-            qrRowHlg.childForceExpandHeight = false;
-            qrRowHlg.childControlWidth = true;
-            qrRowHlg.childControlHeight = true;
+            UiBuilderPrimitives.ConfigureHorizontalLayout(qrRowGo, 0f, childForceExpandWidth: false, childForceExpandHeight: false);
 
             Image qrCard = DesktopUiTheme.CreatePanel("LanSyncQrCard", qrRowGo.transform, theme.RoundedPanelSprite, Color.white, theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: false);
             var cardLe = qrCard.gameObject.AddComponent<LayoutElement>();
@@ -309,7 +260,7 @@ namespace JoyfulPascal.Desktop.UI
             view.LanSyncQrRawImage.color = Color.white;
             view.LanSyncQrRawImage.raycastTarget = false;
 
-            DesktopUiTheme.CreateText("UriHeader", qrParent, theme, "Pairing URI (miyuki-sync://v2)", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.CreateSectionHeader("UriHeader", qrParent, theme, "Pairing URI (miyuki-sync://v2)", DesktopUiTheme.TextMuted, 10f);
 
             RectTransform uriRow = DesktopUiTheme.CreateRow("UriRow", qrParent, 6f, 26f);
             view.LanSyncUriInput = DesktopUiTheme.CreateInputField("LanSyncUriInput", uriRow, theme, "Start QR session to generate pairing URI...", 10f, false, 26f);
@@ -317,21 +268,14 @@ namespace JoyfulPascal.Desktop.UI
             view.LanSyncCopyUriButton = DesktopUiTheme.CreateButton("CopyUriBtn", uriRow, theme, "Copy", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, 58f, 26f, true, out _);
 
             RectTransform actionRow = DesktopUiTheme.CreateRow("ActionRow", qrParent, 6f, 26f);
-            view.LanSyncStartRefreshButton = DesktopUiTheme.CreateButton("StartRefreshQrBtn", actionRow, theme, "Start QR Session", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 11f, null, 26f, true, out view.LanSyncStartRefreshLabel);
-            view.LanSyncStartRefreshButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.LanSyncStartRefreshButton = UiBuilderPrimitives.CreateFlexButton("StartRefreshQrBtn", actionRow, theme, "Start QR Session", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 11f, 26f, out view.LanSyncStartRefreshLabel);
             view.LanSyncStopButton = DesktopUiTheme.CreateButton("StopQrBtn", actionRow, theme, "Stop", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 11f, 76f, 26f, true, out _);
 
-            view.LanSyncSummaryText = DesktopUiTheme.CreateText(
-                "SummaryText",
-                qrParent,
-                theme,
+            view.LanSyncSummaryText = UiBuilderPrimitives.CreateWrappedText(
+                "SummaryText", qrParent, theme,
                 "Synced: 0 memories, 0 chat msgs, 0 focus days\nAES-256-CBC + HMAC-SHA256 • Private LAN Only",
-                10f,
-                DesktopUiTheme.TextMuted,
-                TextAlignmentOptions.TopLeft,
-                FontStyles.Normal,
-                wrap: true);
-            view.LanSyncSummaryText.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+                10f, DesktopUiTheme.TextMuted, alignment: TextAlignmentOptions.TopLeft);
+            UiBuilderPrimitives.GetOrAddLayoutElement(view.LanSyncSummaryText.gameObject).flexibleHeight = 1f;
 
             view.LanSyncModalRoot = rootGo;
             view.LanSyncModalRect = rt;

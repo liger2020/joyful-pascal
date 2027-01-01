@@ -204,7 +204,6 @@ class SleepSanctuaryDelegate(
 
   fun setPreset(preset: SleepBreathPreset) = updatePreferences { it.copy(preset = preset) }
   fun setTimerMinutes(minutes: Int) = updatePreferences { it.copy(timerMinutes = minutes) }
-  fun setFadeOutMinutes(minutes: Int) = updatePreferences { it.copy(fadeOutMinutes = minutes) }
   fun setSoftenNightLamp(enabled: Boolean) = updatePreferences { it.copy(softenNightLamp = enabled) }
 
   fun setAllowMicPacedBreathing(enabled: Boolean) {

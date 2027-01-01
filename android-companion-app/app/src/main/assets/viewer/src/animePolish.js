@@ -5,18 +5,9 @@
  */
 import * as THREE from 'three';
 import { viewerState } from './state.js';
+import { isModularWardrobeSubtree } from './mathAndDisposeUtils.js';
 
 let cachedHairMatcapTexture = null;
-
-function isModularWardrobeSubtree(obj) {
-  let cur = obj;
-  while (cur) {
-    if (cur.userData && cur.userData.isModularWardrobeLayer) return true;
-    if (typeof cur.name === 'string' && cur.name.startsWith('MiyukiModularLayer_')) return true;
-    cur = cur.parent;
-  }
-  return false;
-}
 
 /**
  * Returns true if the texture is a viewer-wide shared singleton that must NOT be disposed

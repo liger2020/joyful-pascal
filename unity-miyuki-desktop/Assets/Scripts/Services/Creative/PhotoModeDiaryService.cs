@@ -187,19 +187,13 @@ namespace JoyfulPascal.Desktop.Creative
                 !exrExportPath.Contains("..", StringComparison.Ordinal) &&
                 string.Equals(Path.GetExtension(exrExportPath), ".exr", StringComparison.OrdinalIgnoreCase))
             {
-                string tmp = exrExportPath + ".tmp";
                 try
                 {
-                    string dir = Path.GetDirectoryName(exrExportPath);
-                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    File.WriteAllBytes(tmp, exrBytes);
-                    if (File.Exists(exrExportPath)) File.Replace(tmp, exrExportPath, null);
-                    else File.Move(tmp, exrExportPath);
+                    AtomicFileHelper.WriteAllBytesAtomic(exrExportPath, exrBytes, writeThrough: false);
                     _lastSavedExrPath = exrExportPath;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                     Debug.LogWarning($"[PhotoModeDiaryService] Failed writing 16-bit EXR: {ex.Message}");
                 }
             }
@@ -375,7 +369,7 @@ namespace JoyfulPascal.Desktop.Creative
             }
 
             byte[] thumbBytes = CreateThumbnailBytes(fullPng, 320, 180);
-            string contentHash = ComputeSha256Hex(fullPng);
+            string contentHash = AtomicFileHelper.ComputeSha256Hex(fullPng);
             string entryId = "photo_" + Guid.NewGuid().ToString("N").Substring(0, 12);
 
             bool blobSaved = await _storage.SavePhotoDiaryBlobsAsync(entryId, fullPng, thumbBytes, ct);
@@ -541,17 +535,6 @@ namespace JoyfulPascal.Desktop.Creative
                 if (rt != null) RenderTexture.ReleaseTemporary(rt);
                 DestroyTexSafe(dst);
                 DestroyTexSafe(src);
-            }
-        }
-
-        private static string ComputeSha256Hex(byte[] data)
-        {
-            using (var sha = SHA256.Create())
-            {
-                byte[] hash = sha.ComputeHash(data);
-                var sb = new StringBuilder(hash.Length * 2);
-                for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
-                return sb.ToString();
             }
         }
 

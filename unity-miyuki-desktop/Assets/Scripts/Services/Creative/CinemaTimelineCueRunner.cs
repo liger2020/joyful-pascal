@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using JoyfulPascal.Desktop.Avatar;
+using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
@@ -97,25 +98,13 @@ namespace JoyfulPascal.Desktop.Creative
                 timelines = new List<CinemaTimelineDocument> { sanitized }
             };
 
-            string tmp = _storagePath + ".tmp";
             try
             {
-                string dir = Path.GetDirectoryName(_storagePath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(tmp, JsonUtility.ToJson(store, prettyPrint: true), Encoding.UTF8);
-                if (File.Exists(_storagePath))
-                {
-                    File.Replace(tmp, _storagePath, null);
-                }
-                else
-                {
-                    File.Move(tmp, _storagePath);
-                }
+                AtomicFileHelper.WriteAllTextAtomic(_storagePath, JsonUtility.ToJson(store, prettyPrint: true), Encoding.UTF8);
                 return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 Debug.LogWarning($"[CinemaTimelineCueRunner] Failed to save sidecar timeline: {ex.Message}");
                 return false;
             }

@@ -401,26 +401,17 @@ namespace JoyfulPascal.Desktop.Sync
 
         public static string ComputeSha256Hex(byte[] data)
         {
-            using var sha = SHA256.Create();
-            return ToLowerHex(sha.ComputeHash(data ?? Array.Empty<byte>()));
+            return AtomicFileHelper.ComputeSha256Hex(data);
         }
 
         public static string ComputeFileSha256Hex(string filePath)
         {
-            using var sha = SHA256.Create();
-            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return ToLowerHex(sha.ComputeHash(fs));
+            return AtomicFileHelper.ComputeFileSha256Hex(filePath);
         }
 
         public static string ToLowerHex(byte[] bytes)
         {
-            if (bytes == null || bytes.Length == 0) return string.Empty;
-            var sb = new StringBuilder(bytes.Length * 2);
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                sb.Append(bytes[i].ToString("x2", CultureInfo.InvariantCulture));
-            }
-            return sb.ToString();
+            return AtomicFileHelper.ToLowerHex(bytes);
         }
 
         public static byte[] FromHex(string hex)

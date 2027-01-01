@@ -163,8 +163,6 @@ namespace JoyfulPascal.Miyuki.Core
             }
             return restored;
         }
-
-        public void ClearSnapshots() => _baselines.Clear();
     }
 
     /// <summary>

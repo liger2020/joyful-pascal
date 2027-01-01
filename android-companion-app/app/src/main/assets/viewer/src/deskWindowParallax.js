@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
+import { clamp } from './mathAndDisposeUtils.js';
 
 const MAX_HEAD_X = 0.35;
 const MAX_HEAD_Y = 0.25;
@@ -41,23 +42,16 @@ let _state = {
 let _lastFrustum = null;
 let _lastYieldReason = 'Disabled';
 
-function sanitizeFinite(v, minVal, maxVal, fallback) {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  if (v < minVal) return minVal;
-  if (v > maxVal) return maxVal;
-  return v;
-}
-
 export function solveKooimaFrustumJs(dx, dy, dz, fovDeg, aspect, near, far, convDist) {
-  const safeFov = sanitizeFinite(fovDeg, 12, 90, 28);
-  const safeAspect = sanitizeFinite(aspect, MIN_ASPECT, MAX_ASPECT, 16 / 9);
-  const safeNear = sanitizeFinite(near, 0.01, 2.0, 0.05);
-  const safeFar = sanitizeFinite(far, safeNear + 1, 1000, 50);
-  const safeConv = sanitizeFinite(convDist, Math.max(0.35, safeNear + 0.20), 10, 1.5);
+  const safeFov = clamp(fovDeg, 12, 90, 28);
+  const safeAspect = clamp(aspect, MIN_ASPECT, MAX_ASPECT, 16 / 9);
+  const safeNear = clamp(near, 0.01, 2.0, 0.05);
+  const safeFar = clamp(far, safeNear + 1, 1000, 50);
+  const safeConv = clamp(convDist, Math.max(0.35, safeNear + 0.20), 10, 1.5);
 
-  const safeDx = sanitizeFinite(dx, -MAX_HEAD_X, MAX_HEAD_X, 0);
-  const safeDy = sanitizeFinite(dy, -MAX_HEAD_Y, MAX_HEAD_Y, 0);
-  const safeD = sanitizeFinite(dz, Math.max(MIN_EYE_Z, safeNear + 0.15), MAX_EYE_Z, NOMINAL_DIST);
+  const safeDx = clamp(dx, -MAX_HEAD_X, MAX_HEAD_X, 0);
+  const safeDy = clamp(dy, -MAX_HEAD_Y, MAX_HEAD_Y, 0);
+  const safeD = clamp(dz, Math.max(MIN_EYE_Z, safeNear + 0.15), MAX_EYE_Z, NOMINAL_DIST);
 
   const halfH = safeConv * Math.tan((safeFov * 0.5) * Math.PI / 180.0);
   const halfW = halfH * safeAspect;
@@ -200,10 +194,10 @@ export function applyDeskWindow3DStateJson(rawJson) {
     _state = {
       active: true,
       mode,
-      dx: sanitizeFinite(parsed.dx, -MAX_HEAD_X, MAX_HEAD_X, 0),
-      dy: sanitizeFinite(parsed.dy, -MAX_HEAD_Y, MAX_HEAD_Y, 0),
-      dz: sanitizeFinite(parsed.dz, MIN_EYE_Z, MAX_EYE_Z, NOMINAL_DIST),
-      ipdMm: sanitizeFinite(parsed.ipdMm, 25, 65, 50),
+      dx: clamp(parsed.dx, -MAX_HEAD_X, MAX_HEAD_X, 0),
+      dy: clamp(parsed.dy, -MAX_HEAD_Y, MAX_HEAD_Y, 0),
+      dz: clamp(parsed.dz, MIN_EYE_Z, MAX_EYE_Z, NOMINAL_DIST),
+      ipdMm: clamp(parsed.ipdMm, 25, 65, 50),
     };
   } catch (_) {
     // Fail-safe ignore malformed payload

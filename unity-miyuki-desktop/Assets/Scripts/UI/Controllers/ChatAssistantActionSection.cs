@@ -10,7 +10,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Renders inline Personal Assistant v1 Confirm / Dismiss cards and v2 archive pagination controls
     /// inside ChatHistoryContent without bloating ChatDrawerController or DesktopUiView.
     /// </summary>
-    internal sealed class ChatAssistantActionSection
+    internal sealed class ChatAssistantActionSection : IUiSectionController
     {
         public const int DefaultVisibleMessages = 40;
         private const int ArchivePageIncrement = 40;
@@ -77,6 +77,13 @@ namespace JoyfulPascal.Desktop.UI
         public void Bind(DesktopUiControllerContext ctx)
         {
             _ctx = ctx;
+        }
+
+        public void Dispose()
+        {
+            ClearCard();
+            ClearSessionTaint();
+            _ctx = null;
         }
 
         public void ClearCard()

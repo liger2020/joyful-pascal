@@ -56,8 +56,7 @@
     public <init>(android.app.Application);
 }
 
-# 7. Home-Screen Quick Companion AppWidget Receiver & U18 Jetpack Glance + WorkManager
--keep class com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider { *; }
+# 7. U18 Jetpack Glance Home-Screen Widget & WorkManager
 -keep class com.joyfulpascal.companion.widget.MiyukiGlanceWidget { *; }
 -keep class com.joyfulpascal.companion.widget.MiyukiGlanceWidgetReceiver { *; }
 -keep class com.joyfulpascal.companion.widget.** implements androidx.glance.appwidget.action.ActionCallback { *; }

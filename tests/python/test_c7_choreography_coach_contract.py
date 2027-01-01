@@ -114,12 +114,14 @@ def test_c7_guardrails_line_caps_privacy_and_zero_dllimport():
     for forbidden in ("java.io.File", "FileOutputStream", "openFileOutput", "MediaStore", "HttpURLConnection", "OkHttp"):
         assert forbidden not in kt_engine, f"RAM-only privacy violation in ChoreographyCoachEngine.kt: {forbidden}"
 
-    # Verify IMiyukiReferencePoseSampler parity across Desktop & Studio bridges
+    # Verify IMiyukiReferencePoseSampler parity across shared Core base & Desktop/Studio bridges
+    base_bridge = (REPO_ROOT / "packages-shared/com.joyfulpascal.miyuki.core/Runtime/MiyukiUnityBridgeBase.cs").read_text(encoding="utf-8")
+    assert "IMiyukiReferencePoseSampler" in base_bridge
+    assert "TryCopyReferenceUpperBodyRotations" in base_bridge
+    assert "HasActiveFeedback" in base_bridge
     for bridge_rel in (
         "unity-miyuki-desktop/Assets/Scripts/Avatar/MiyukiUnityBridge.cs",
         "unity-miyuki-studio/Assets/Scripts/MiyukiUnityBridge.cs",
     ):
         txt = (REPO_ROOT / bridge_rel).read_text(encoding="utf-8")
-        assert "IMiyukiReferencePoseSampler" in txt
-        assert "TryCopyReferenceUpperBodyRotations" in txt
-        assert "HasActiveFeedback" in txt
+        assert "class MiyukiUnityBridge : MiyukiUnityBridgeBase" in txt

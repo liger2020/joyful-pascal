@@ -230,8 +230,6 @@ namespace JoyfulPascal.Miyuki.Core
         public const float MaxVirtualShiftFractionY = 0.65f;
         public const float MouseMaxShiftXMeters = 0.14f;
         public const float MouseMaxShiftYMeters = 0.10f;
-        public const float PhoneTiltMaxShiftXMeters = 0.13f;
-        public const float PhoneTiltMaxShiftYMeters = 0.09f;
 
         public static float SanitizeFinite(float v, float min, float max, float fallback)
         {
@@ -291,29 +289,6 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 X = nx * MouseMaxShiftXMeters,
                 Y = ny * MouseMaxShiftYMeters,
-                Z = DefaultNominalDistanceMeters,
-                YawDeg = 0f,
-                PitchDeg = 0f,
-                RollDeg = 0f,
-                Confidence01 = 1f,
-                TimestampMs = timestampMs,
-                IsValid = true
-            };
-        }
-
-        public static ViewerHeadPose SolvePhoneTiltHeadPose(
-            float tiltX,
-            float tiltY,
-            float neutralTiltX = 0f,
-            float neutralTiltY = 0f,
-            long timestampMs = 0L)
-        {
-            float nx = SanitizeFinite(tiltX - SanitizeFinite(neutralTiltX, -1f, 1f, 0f), -1f, 1f, 0f);
-            float ny = SanitizeFinite(tiltY - SanitizeFinite(neutralTiltY, -1f, 1f, 0f), -1f, 1f, 0f);
-            return new ViewerHeadPose
-            {
-                X = nx * PhoneTiltMaxShiftXMeters,
-                Y = ny * PhoneTiltMaxShiftYMeters,
                 Z = DefaultNominalDistanceMeters,
                 YawDeg = 0f,
                 PitchDeg = 0f,

@@ -22,6 +22,10 @@ class MiyukiBridgeContractAndSanitizationTest {
   private val indexHtmlFile = File("src/main/assets/viewer/index.html").let {
     if (it.exists()) it else File("app/src/main/assets/viewer/index.html")
   }
+  private val unityCoreBridgeBaseFile =
+    File("../../packages-shared/com.joyfulpascal.miyuki.core/Runtime/MiyukiUnityBridgeBase.cs").let {
+      if (it.exists()) it else File("../packages-shared/com.joyfulpascal.miyuki.core/Runtime/MiyukiUnityBridgeBase.cs")
+    }
   private val unityBridgeFile = File("../../unity-miyuki-studio/Assets/Scripts/MiyukiUnityBridge.cs").let {
     if (it.exists()) it else File("../unity-miyuki-studio/Assets/Scripts/MiyukiUnityBridge.cs")
   }
@@ -481,7 +485,6 @@ class MiyukiBridgeContractAndSanitizationTest {
       "setSpeaking(",
       "setBodyProportions(",
       "setCameraPreset(",
-      "setCameraView(",
       "setEnvironmentPreset(",
       "setLookAtTarget(",
       "setArPassthrough(",
@@ -556,28 +559,38 @@ class MiyukiBridgeContractAndSanitizationTest {
       "void SetActivity("
     )
 
+    assertTrue(
+      "Shared Core MiyukiUnityBridgeBase.cs must exist",
+      unityCoreBridgeBaseFile.exists()
+    )
+    val baseCode = unityCoreBridgeBaseFile.readText()
+
+    for (method in requiredMethods) {
+      assertTrue("MiyukiUnityBridgeBase.cs must define $method", baseCode.contains(method))
+    }
+
+    // UnitySendMessage string & JSON overloads
+    assertTrue("MiyukiUnityBridgeBase.cs must define SetSpeaking(string)", baseCode.contains("void SetSpeaking(string"))
+    assertTrue("MiyukiUnityBridgeBase.cs must define SetArPassthrough(string)", baseCode.contains("void SetArPassthrough(string"))
+    assertTrue("MiyukiUnityBridgeBase.cs must define SetBodyProportionsJson(string)", baseCode.contains("void SetBodyProportionsJson(string"))
+    assertTrue("MiyukiUnityBridgeBase.cs must define SetLookAtTargetJson(string)", baseCode.contains("void SetLookAtTargetJson(string"))
+    assertTrue("MiyukiUnityBridgeBase.cs must define DispatchCommand(string jsonEnvelope)", baseCode.contains("void DispatchCommand(string"))
+
+    // Whitelists
+    assertTrue("MiyukiUnityBridgeBase.cs must include ValidEmotions", baseCode.contains("ValidEmotions"))
+    assertTrue("MiyukiUnityBridgeBase.cs must include ValidGestures", baseCode.contains("ValidGestures"))
+    assertTrue("MiyukiUnityBridgeBase.cs must include ValidVisemes", baseCode.contains("ValidVisemes"))
+    assertTrue("MiyukiUnityBridgeBase.cs must include ValidCameraPresets", baseCode.contains("ValidCameraPresets"))
+    assertTrue("MiyukiUnityBridgeBase.cs must include ValidEnvironmentPresets", baseCode.contains("ValidEnvironmentPresets"))
+    assertTrue("MiyukiUnityBridgeBase.cs must include ValidLivelinessPresets", baseCode.contains("ValidLivelinessPresets"))
+
     for ((label, file) in bridgeFiles) {
       assertTrue("$label MiyukiUnityBridge.cs must exist", file.exists())
       val code = file.readText()
-
-      for (method in requiredMethods) {
-        assertTrue("$label MiyukiUnityBridge.cs must define $method", code.contains(method))
-      }
-
-      // UnitySendMessage string & JSON overloads
-      assertTrue("$label must define SetSpeaking(string)", code.contains("void SetSpeaking(string"))
-      assertTrue("$label must define SetArPassthrough(string)", code.contains("void SetArPassthrough(string"))
-      assertTrue("$label must define SetBodyProportionsJson(string", code.contains("void SetBodyProportionsJson(string"))
-      assertTrue("$label must define SetLookAtTargetJson(string", code.contains("void SetLookAtTargetJson(string"))
-      assertTrue("$label must define DispatchCommand(string jsonEnvelope)", code.contains("void DispatchCommand(string"))
-
-      // Whitelists
-      assertTrue("$label must include ValidEmotions", code.contains("ValidEmotions"))
-      assertTrue("$label must include ValidGestures", code.contains("ValidGestures"))
-      assertTrue("$label must include ValidVisemes", code.contains("ValidVisemes"))
-      assertTrue("$label must include ValidCameraPresets", code.contains("ValidCameraPresets"))
-      assertTrue("$label must include ValidEnvironmentPresets", code.contains("ValidEnvironmentPresets"))
-      assertTrue("$label must include ValidLivelinessPresets", code.contains("ValidLivelinessPresets"))
+      assertTrue(
+        "$label MiyukiUnityBridge.cs must inherit MiyukiUnityBridgeBase",
+        code.contains("class MiyukiUnityBridge : MiyukiUnityBridgeBase")
+      )
     }
   }
 

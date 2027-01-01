@@ -13,7 +13,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Extracted Tab 0 MV Director &amp; U16 Non-Linear Cinema Timeline 2.0 UI section
     /// owned by <see cref="CreativeStudioController"/> (keeps CreativeStudioController well below 650 lines).
     /// </summary>
-    internal sealed class CreativeMvTimelineSection
+    internal sealed class CreativeMvTimelineSection : IUiSectionController
     {
         private readonly DesktopUiControllerContext _ctx;
         private bool _mvStatusShowingLive;
@@ -404,6 +404,12 @@ namespace JoyfulPascal.Desktop.UI
                 v.MvStatusText.color = result.Succeeded ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentDanger;
             }
             SyncMvTab(v);
+        }
+
+        public void Dispose()
+        {
+            _mvStatusShowingLive = false;
+            _lastMvStatusPresetId = null;
         }
 
         private static string FormatShotLabel(MvShotStyle shot)

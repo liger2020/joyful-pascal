@@ -162,5 +162,5 @@
     "setLivePoseFrame",
     "clearLivePose"
   ],
-  "expectedTotalBridgeMethods": 61
+  "expectedTotalBridgeMethods": 60
 }

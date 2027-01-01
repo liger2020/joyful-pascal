@@ -6,11 +6,7 @@
  * @module realityLock
  */
 import { viewerState } from './state.js';
-
-function clampChannel(v) {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return 1.0;
-  return Math.max(0.82, Math.min(1.18, v));
-}
+import { clamp, clamp01 } from './mathAndDisposeUtils.js';
 
 export function applyRealityLockStateJson(rawJson) {
   try {
@@ -19,19 +15,17 @@ export function applyRealityLockStateJson(rawJson) {
       clearRealityLockState();
       return;
     }
-    const w = typeof parsed.weight === 'number' && Number.isFinite(parsed.weight)
-      ? Math.max(0.0, Math.min(1.0, parsed.weight))
-      : 0.75;
-    const r = clampChannel(parsed.r);
-    const g = clampChannel(parsed.g);
-    const b = clampChannel(parsed.b);
+    const w = clamp01(parsed.weight, 0.75);
+    const r = clamp(parsed.r, 0.82, 1.18, 1.0);
+    const g = clamp(parsed.g, 0.82, 1.18, 1.0);
+    const b = clamp(parsed.b, 0.82, 1.18, 1.0);
     // Blend toward clamped tint by weight so downstream multiplicative composition is exact
     viewerState.realityLockActive = w > 0.001;
     viewerState.realityLockWeight = w;
     viewerState.realityLockBounceTint = [
-      clampChannel(1.0 + (r - 1.0) * w),
-      clampChannel(1.0 + (g - 1.0) * w),
-      clampChannel(1.0 + (b - 1.0) * w),
+      clamp(1.0 + (r - 1.0) * w, 0.82, 1.18, 1.0),
+      clamp(1.0 + (g - 1.0) * w, 0.82, 1.18, 1.0),
+      clamp(1.0 + (b - 1.0) * w, 0.82, 1.18, 1.0),
     ];
     if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
       viewerState.onLumenMirrorRefreshFn();

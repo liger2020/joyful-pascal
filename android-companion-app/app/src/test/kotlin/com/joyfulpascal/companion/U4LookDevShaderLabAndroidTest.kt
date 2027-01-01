@@ -126,7 +126,7 @@ class U4LookDevShaderLabAndroidTest {
     assertEquals(1.5f, sanitized.microCreaseStrength, 1e-5f)
     assertEquals("Auto", sanitized.lumenMirrorTier)
 
-    // Bridge scripts must target sibling window.MiyukiVisualLabBridge (keeping CompanionBridge at 61 methods)
+    // Bridge scripts must target sibling window.MiyukiVisualLabBridge (keeping CompanionBridge at 60 methods)
     val applyJs = MiyukiBridgeScriptBuilder.buildApplyLookDevProfile("""{"presetId":"WarmGolden"}""")
     assertTrue(applyJs.contains("window.MiyukiVisualLabBridge"))
     assertFalse(applyJs.contains("window.CompanionBridge"))

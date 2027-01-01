@@ -4,15 +4,21 @@ Verifies:
 1. Shared core package files are not duplicated back into Desktop/Studio Assets,
    and both Packages/manifest.json reference com.joyfulpascal.miyuki.core.
 2. Binary & shader SHA-256 parity across Desktop and Studio:
-   - Animation GLBs (miyuki_mellow_animations.glb, miyuki_dance_animations.glb)
-   - Desk & Room GLBs (miyuki_cozy_study_desk.glb, miyuki_studio_room.glb)
-   - Desktop/Studio VRM (shiba_miyuki.vrm)
+   - Animation GLBs, Desk & Room GLBs, Desktop/Studio VRM, HDRI EXRs
    - SpecMasks (Assets/Resources/Textures/SpecMasks/*.png)
-   - Shared Shaders (Assets/Shaders/*.shader, *.hlsl)
-3. Duplicated C# files (and EvaluateProceduralGestureFrame in ScenePopulators):
-   - Strips namespace declarations, project-specific using lines, and normalizes whitespace.
-   - Diffs Desktop vs Studio hunks and fails non-zero if any hunk is missing from
-     tools/parity/parity_allowlist.json.
+   - Authored stage textures (Assets/Art/Stages/**/*.png)
+   - Shared Shaders (packages-shared/com.joyfulpascal.miyuki.core/Shaders/ + any local Assets/Shaders/)
+3. Consolidated Core Architecture Parity (Stage C3 P1.1 & P1.2):
+   - Core Runtime hosts MiyukiUnityBridgeBase.cs & MiyukiUrpSetupBase.cs.
+   - Core Editor hosts MiyukiScenePopulatorShared.cs (with EvaluateProceduralGestureFrame)
+     & MiyukiRenderCaptureCore.cs.
+   - Desktop & Studio MiyukiUnityBridge.cs inherit from MiyukiUnityBridgeBase.
+   - Desktop & Studio MiyukiUrpSetup.cs inherit from MiyukiUrpSetupBase, and Studio
+     preserves all 11 canonical Baseline* constants verbatim.
+   - Desktop & Studio Phase34RenderCapture.cs delegate to MiyukiRenderCaptureCore.
+   - DesktopScenePopulator.cs & MiyukiScenePopulator.cs delegate to MiyukiScenePopulatorShared
+     and do not re-duplicate EvaluateProceduralGestureFrame locally.
+   - Zero untracked same-name C# files exist in both Desktop and Studio Assets/.
 """
 
 from __future__ import annotations
@@ -48,18 +54,43 @@ BINARY_PARITY_PATHS = [
     "Assets/Resources/HDRI/HDRI_Midnight_Neon.exr",
 ]
 
-DUPLICATED_CS_PAIRS: List[Tuple[str, str]] = [
-    ("Assets/Editor/MiyukiBackdropControllerEditor.cs", "Assets/Editor/MiyukiBackdropControllerEditor.cs"),
-    ("Assets/Editor/MiyukiSpecMaskImportPostprocessor.cs", "Assets/Editor/MiyukiSpecMaskImportPostprocessor.cs"),
-    ("Assets/Scripts/Avatar/MiyukiUrpSetup.cs", "Assets/Scripts/MiyukiUrpSetup.cs"),
-    ("Assets/Editor/Phase34RenderCapture.cs", "Assets/Editor/Phase34RenderCapture.cs"),
-    ("Assets/Scripts/Avatar/MiyukiUnityBridge.cs", "Assets/Scripts/MiyukiUnityBridge.cs"),
+# Legacy duplicated C# pairs: all 5 original pairs have been consolidated into
+# packages-shared/com.joyfulpascal.miyuki.core (Stage C2 P0.1 + Stage C3 P1.1/P1.2).
+DUPLICATED_CS_PAIRS: List[Tuple[str, str]] = []
+
+# Thin concrete project wrappers that intentionally keep identical filenames across
+# Desktop & Studio to preserve Unity scene script GUIDs and project menu items.
+CONSOLIDATED_WRAPPER_PAIRS: List[Tuple[str, str, str]] = [
+    (
+        "Assets/Scripts/Avatar/MiyukiUnityBridge.cs",
+        "Assets/Scripts/MiyukiUnityBridge.cs",
+        r"class\s+MiyukiUnityBridge\s*:\s*MiyukiUnityBridgeBase\b",
+    ),
+    (
+        "Assets/Scripts/Avatar/MiyukiUrpSetup.cs",
+        "Assets/Scripts/MiyukiUrpSetup.cs",
+        r"class\s+MiyukiUrpSetup\s*:\s*MiyukiUrpSetupBase\b",
+    ),
+    (
+        "Assets/Editor/Phase34RenderCapture.cs",
+        "Assets/Editor/Phase34RenderCapture.cs",
+        r"\bMiyukiRenderCaptureCore\.",
+    ),
 ]
 
 SCENE_POPULATOR_PAIR = (
     "Assets/Editor/DesktopScenePopulator.cs",
     "Assets/Editor/MiyukiScenePopulator.cs",
 )
+
+REQUIRED_CORE_CONSOLIDATED_FILES = [
+    "Runtime/MiyukiUnityBridgeBase.cs",
+    "Runtime/MiyukiUrpSetupBase.cs",
+    "Editor/MiyukiScenePopulatorShared.cs",
+    "Editor/MiyukiRenderCaptureCore.cs",
+]
+
+STUDIO_URP_BASELINE_CONSTANT_COUNT = 11
 
 
 def sha256_file(path: Path) -> str:
@@ -173,10 +204,13 @@ def check_parity(repo_root: Path = REPO_ROOT, allowlist_path: Optional[Path] = N
                     errors.append(
                         f"Duplicate of core-package file {p.name} found in {proj_name}: {p.relative_to(repo_root)}"
                     )
+        for req_rel in REQUIRED_CORE_CONSOLIDATED_FILES:
+            if not (core_pkg / req_rel).is_file():
+                errors.append(f"Missing consolidated core file: packages-shared/com.joyfulpascal.miyuki.core/{req_rel}")
     else:
         errors.append(f"Missing core package directory: {core_pkg}")
 
-    # 2. Binary parity (GLBs + VRM)
+    # 2. Binary parity (GLBs + VRM + HDRIs)
     for rel in BINARY_PARITY_PATHS:
         dp = desktop_root / rel
         sp = studio_root / rel
@@ -243,12 +277,37 @@ def check_parity(repo_root: Path = REPO_ROOT, allowlist_path: Optional[Path] = N
     # 5. Detect any untracked same-name C# files added to both Assets/
     d_cs_names = _collect_asset_cs_names(desktop_root / "Assets")
     s_cs_names = _collect_asset_cs_names(studio_root / "Assets")
-    tracked_names = {Path(dp_rel).name for dp_rel, _ in DUPLICATED_CS_PAIRS}
+    tracked_names = {Path(dp_rel).name for dp_rel, _ in DUPLICATED_CS_PAIRS} | {
+        Path(dp_rel).name for dp_rel, _, _ in CONSOLIDATED_WRAPPER_PAIRS
+    }
     for common_name in sorted(set(d_cs_names) & set(s_cs_names)):
         if common_name not in tracked_names:
             errors.append(f"Untracked duplicated C# filename in both projects: {common_name}")
 
-    # 6. Duplicated C# normalized diff vs allowlist
+    # 6. Structural parity for consolidated Core base/wrapper classes
+    for dp_rel, st_rel, required_pattern in CONSOLIDATED_WRAPPER_PAIRS:
+        for proj_name, proj_root, rel in [("desktop", desktop_root, dp_rel), ("studio", studio_root, st_rel)]:
+            fpath = proj_root / rel
+            if not fpath.exists():
+                errors.append(f"Missing consolidated wrapper file ({proj_name}): {rel}")
+                continue
+            txt = fpath.read_text(encoding="utf-8")
+            if not re.search(required_pattern, txt):
+                errors.append(
+                    f"Consolidated wrapper contract broken in {proj_name} {rel}: missing pattern /{required_pattern}/"
+                )
+
+    studio_urp_path = studio_root / "Assets/Scripts/MiyukiUrpSetup.cs"
+    if studio_urp_path.exists():
+        studio_urp_txt = studio_urp_path.read_text(encoding="utf-8")
+        baselines = re.findall(r"public\s+const\s+[A-Za-z0-9_.<>]+\s+(Baseline[A-Za-z0-9_]+)\s*=", studio_urp_txt)
+        if len(baselines) != STUDIO_URP_BASELINE_CONSTANT_COUNT:
+            errors.append(
+                f"Studio MiyukiUrpSetup.cs must preserve all {STUDIO_URP_BASELINE_CONSTANT_COUNT} Baseline* constants "
+                f"(found {len(baselines)})"
+            )
+
+    # 6B. Any remaining legacy duplicated C# pairs vs allowlist (currently 0 pairs / 0 hunks)
     for dp_rel, st_rel in DUPLICATED_CS_PAIRS:
         dp_file = desktop_root / dp_rel
         st_file = studio_root / st_rel
@@ -269,18 +328,25 @@ def check_parity(repo_root: Path = REPO_ROOT, allowlist_path: Optional[Path] = N
                     f"Desktop=[{d_prev}] vs Studio=[{s_prev}]"
                 )
 
-    # 7. EvaluateProceduralGestureFrame line-exact normalized parity
+    # 7. ScenePopulator delegation parity (EvaluateProceduralGestureFrame consolidated in Core Editor)
+    shared_pop = core_pkg / "Editor" / "MiyukiScenePopulatorShared.cs"
+    if shared_pop.exists():
+        shared_pop_txt = shared_pop.read_text(encoding="utf-8")
+        if "EvaluateProceduralGestureFrame(" not in shared_pop_txt:
+            errors.append("MiyukiScenePopulatorShared.cs is missing EvaluateProceduralGestureFrame")
     d_pop = desktop_root / SCENE_POPULATOR_PAIR[0]
     s_pop = studio_root / SCENE_POPULATOR_PAIR[1]
     if not d_pop.exists() or not s_pop.exists():
         errors.append("Missing ScenePopulator file(s)")
     else:
-        d_fn = extract_method_block(d_pop.read_text(encoding="utf-8"), "private static void EvaluateProceduralGestureFrame(")
-        s_fn = extract_method_block(s_pop.read_text(encoding="utf-8"), "private static void EvaluateProceduralGestureFrame(")
-        if d_fn is None or s_fn is None:
-            errors.append("Could not locate EvaluateProceduralGestureFrame in ScenePopulator")
-        elif normalize_cs_lines(d_fn) != normalize_cs_lines(s_fn):
-            errors.append("EvaluateProceduralGestureFrame drifted between DesktopScenePopulator and MiyukiScenePopulator")
+        for proj_name, pop_file in [("desktop", d_pop), ("studio", s_pop)]:
+            pop_txt = pop_file.read_text(encoding="utf-8")
+            if "MiyukiScenePopulatorShared." not in pop_txt:
+                errors.append(f"{proj_name} {pop_file.name} must delegate to MiyukiScenePopulatorShared")
+            if extract_method_block(pop_txt, "void EvaluateProceduralGestureFrame(") is not None:
+                errors.append(
+                    f"{proj_name} {pop_file.name} must not duplicate EvaluateProceduralGestureFrame locally"
+                )
 
     return errors
 
@@ -339,7 +405,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    print("[Parity] PASSED: core package lock, GLBs/VRM/SpecMasks/shaders SHA-256, and duplicated C# parity verified.")
+    print("[Parity] PASSED: core package lock, GLBs/VRM/SpecMasks/shaders SHA-256, and consolidated Core base/Editor parity verified.")
     return 0
 
 

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
 import { notifyAndroid } from './expressions.js';
+import { normalizeToken, disposeObjectSubtree } from './mathAndDisposeUtils.js';
 
 export const MAX_WALL_ART_DATA_URL_CHARS = 140000;
 export const VALID_WALL_ART_DATA_URL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
@@ -78,7 +79,7 @@ let activePulseSlot = '';
  * @returns {string}
  */
 export function normalizeKeepsakeSlot(raw) {
-  const n = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const n = normalizeToken(raw);
   if (n.includes('lantern')) return 'MilestoneLantern';
   if (n.includes('hourglass')) return 'MemoryHourglass';
   if (n.includes('sakura') || n.includes('prism')) return 'SakuraPrism';
@@ -93,7 +94,7 @@ export function normalizeKeepsakeSlot(raw) {
  * @returns {string}
  */
 export function normalizeTeacupStyle(raw) {
-  const n = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const n = normalizeToken(raw);
   if (n.includes('aurora')) return 'AuroraGlaze';
   if (n.includes('kintsugi')) return 'KintsugiGold';
   if (n.includes('sakura') || n.includes('blush')) return 'SakuraBlush';
@@ -254,25 +255,7 @@ export function setDeskWallArtDataUrl(dataUrl) {
 
 function disposeKeepsakeGroup() {
   if (!keepsakeGroup) return;
-  const disposedGeos = new Set();
-  const disposedMats = new Set();
-  keepsakeGroup.traverse((node) => {
-    if (!node || !node.isMesh) return;
-    if (node.geometry && !disposedGeos.has(node.geometry)) {
-      disposedGeos.add(node.geometry);
-      if (typeof node.geometry.dispose === 'function') node.geometry.dispose();
-    }
-    const mats = node.material ? (Array.isArray(node.material) ? node.material : [node.material]) : [];
-    for (const m of mats) {
-      if (m && !disposedMats.has(m)) {
-        disposedMats.add(m);
-        if (typeof m.dispose === 'function') m.dispose();
-      }
-    }
-  });
-  if (keepsakeGroup.parent) {
-    keepsakeGroup.parent.remove(keepsakeGroup);
-  }
+  disposeObjectSubtree(keepsakeGroup, { disposeTextures: false, clearEnvMap: false });
   keepsakeGroup = null;
   keepsakeGlowMaterials = [];
   keepsakeDisposeCount++;

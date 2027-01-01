@@ -66,6 +66,15 @@ namespace JoyfulPascal.Desktop.UI
     }
 
     /// <summary>
+    /// Standardized lifecycle contract for modular UI section collaborators owned and disposed by
+    /// <see cref="IDrawerController"/> implementations (or parent sections), keeping
+    /// <see cref="DesktopCompanionUi"/>'s top-level drawer controller registry fixed at 15.
+    /// </summary>
+    internal interface IUiSectionController : IDisposable
+    {
+    }
+
+    /// <summary>
     /// Helper notifying <see cref="Behavior.IdleAutonomyController"/> while the user focuses or types in a UI input.
     /// </summary>
     internal sealed class TypingFocusRelay : MonoBehaviour, ISelectHandler, IDeselectHandler

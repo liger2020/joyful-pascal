@@ -218,7 +218,7 @@ namespace JoyfulPascal.Desktop.AI
             string filePath = Path.Combine(targetDir, baseSlug + ".choreo.json");
 
             string json = ChoreographySequenceSerializer.ToJson(sanitized, prettyPrint: true);
-            File.WriteAllText(filePath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            AtomicFileHelper.WriteAllTextAtomic(filePath, json, AtomicFileHelper.Utf8NoBom);
             return filePath;
         }
 

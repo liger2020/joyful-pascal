@@ -17,6 +17,7 @@ import { sceneContext } from './scene.js';
 import { ensurePbrEnvironment, updateModelRootOutlines } from './pbrStyle.js';
 import { applyWorkPeriodAnimeShadeTint } from './animePolish.js';
 import { ensureGaussianSplatGroup } from './gaussianSplat.js';
+import { normalizeToken, disposeObjectSubtree } from './mathAndDisposeUtils.js';
 
 let sharedStageGltfLoader = null;
 let sharedDracoLoader = null;
@@ -143,20 +144,10 @@ export function upgradeStageWithAuthoredGlb(slug, parentGroup, proceduralFallbac
 
     if (proceduralFallback) {
       proceduralFallback.visible = false;
-      const disposedMats = new Set();
-      proceduralFallback.traverse((node) => {
-        if (node && node.isMesh) {
-          if (node.geometry && typeof node.geometry.dispose === 'function') {
-            node.geometry.dispose();
-          }
-          const fmats = node.material ? (Array.isArray(node.material) ? node.material : [node.material]) : [];
-          for (const fm of fmats) {
-            if (fm && !disposedMats.has(fm)) {
-              disposedMats.add(fm);
-              if (typeof fm.dispose === 'function') fm.dispose();
-            }
-          }
-        }
+      const { materials: disposedMats } = disposeObjectSubtree(proceduralFallback, {
+        detachFromParent: true,
+        disposeTextures: false,
+        clearEnvMap: false,
       });
       if (disposedMats.size > 0) {
         for (let i = stageRealismMaterials.length - 1; i >= 0; i--) {
@@ -164,9 +155,6 @@ export function upgradeStageWithAuthoredGlb(slug, parentGroup, proceduralFallbac
             stageRealismMaterials.splice(i, 1);
           }
         }
-      }
-      if (proceduralFallback.parent) {
-        proceduralFallback.parent.remove(proceduralFallback);
       }
     }
     parentGroup.add(authoredRoot);
@@ -215,10 +203,10 @@ export const LIGHT_TRANSITION_DURATION = 0.55;
  * @returns {string}
  */
 export function matchBridgeEnum(raw, validList, fallback) {
-  const norm = String(raw || '').trim().replace(/[\s_-]+/g, '').toLowerCase();
+  const norm = normalizeToken(raw);
   if (!norm) return fallback;
   for (const item of validList) {
-    if (item.replace(/[\s_-]+/g, '').toLowerCase() === norm) {
+    if (normalizeToken(item) === norm) {
       return item;
     }
   }

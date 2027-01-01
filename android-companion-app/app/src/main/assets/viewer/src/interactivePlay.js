@@ -19,6 +19,7 @@ import {
   applyCharacterWorldDelta,
   recordPostMixerBoneBaseline,
 } from './vrmaPlayer.js';
+import { normalizeToken } from './mathAndDisposeUtils.js';
 
 export const VALID_TOUCH_ZONES = [
   'headpat',
@@ -79,10 +80,6 @@ let attachedPropBone = null;
 let _wasToyDrivingLookAt = false;
 let _wasTactileDrivingLookAt = false;
 const _ikAnglesScratch = { shoulderAngle: 0, elbowBend: 0, clampedDist: 0 };
-
-function normalizeToken(raw) {
-  return String(raw || '').trim().replace(/[\s_-]+/g, '').toLowerCase();
-}
 
 /**
  * Sanitizes a touch zone token to one of the 8 canonical touch zones.

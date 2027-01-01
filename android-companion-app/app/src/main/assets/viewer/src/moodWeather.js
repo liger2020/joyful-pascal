@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
+import { clamp, normalizeToken } from './mathAndDisposeUtils.js';
 
 const MAX_POINTS = 320;
 const VALID_WEATHERS = new Set([
@@ -41,14 +42,8 @@ const moodWeatherState = {
   elapsed: 0.0,
 };
 
-function clamp(v, lo, hi, fallback) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return fallback;
-  return n < lo ? lo : (n > hi ? hi : n);
-}
-
 export function normalizeWeatherName(raw) {
-  const t = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const t = normalizeToken(raw);
   if (t === 'lightrain' || t === 'rain') return 'Light Rain';
   if (t === 'snowflakes' || t === 'snow') return 'Snowflakes';
   if (t === 'cherryblossoms' || t === 'sakura') return 'Cherry Blossoms';

@@ -276,18 +276,6 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        public void SetDanceStageMode(DanceStageMode stageMode)
-        {
-            bool changed = danceStageMode != stageMode;
-            danceStageMode = stageMode;
-            ApplyPresetImmediate();
-            ApplyMoodImmediate(currentMoodPreset);
-            if (changed)
-            {
-                OnDanceStageChanged?.Invoke(danceStageMode);
-            }
-        }
-
         public void SetDanceAudioVisuals(float beatPulse01, IReadOnlyList<float> eqBands01)
         {
             CrystalStage.SetDanceAudioVisuals(crystalHoloStageRoot, beatPulse01, eqBands01);

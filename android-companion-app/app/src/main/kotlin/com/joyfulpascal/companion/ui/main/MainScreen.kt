@@ -74,7 +74,7 @@ import com.joyfulpascal.companion.ui.theme.GlassBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
 import com.joyfulpascal.companion.ui.theme.TextPrimary
-import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
+import com.joyfulpascal.companion.widget.MiyukiWidgetActions
 import kotlinx.coroutines.delay
 
 @Composable
@@ -277,9 +277,9 @@ fun MainScreen(
   )
 
   LaunchedEffect(widgetActionToken) {
-    val token = MiyukiQuickWidgetProvider.sanitizeWidgetAction(widgetActionToken)
+    val token = MiyukiWidgetActions.sanitizeWidgetAction(widgetActionToken)
     if (token != null) {
-      if (token == MiyukiQuickWidgetProvider.ACTION_VOICE) {
+      if (token == MiyukiWidgetActions.ACTION_VOICE) {
         viewModel.setStudioSheetOpen(false)
         if (!state.isListeningVoice) {
           requestMicVoice()

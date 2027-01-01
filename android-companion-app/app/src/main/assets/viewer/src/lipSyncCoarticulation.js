@@ -15,6 +15,7 @@ import {
   VISEMES,
   ARKIT52_CANONICAL_NAMES,
 } from './expressions.js';
+import { clamp01 } from './mathAndDisposeUtils.js';
 
 export const SPEECH_ARKIT52_SHAPE_NAMES = Object.freeze([
   'jawOpen',
@@ -137,11 +138,6 @@ const SHORT_TO_FIELD = Object.freeze({
 
 const ALL_FRAME_FIELDS = Object.freeze(Object.keys(_targetFrame));
 
-function clampSafe01(v) {
-  const num = Number(v);
-  return Number.isFinite(num) ? THREE.MathUtils.clamp(num, 0.0, 1.0) : 0.0;
-}
-
 function zeroFrameInPlace(frame) {
   for (let i = 0; i < ALL_FRAME_FIELDS.length; i++) {
     frame[ALL_FRAME_FIELDS[i]] = 0.0;
@@ -208,7 +204,7 @@ export function setSpeechArticulationFrame(frameInput) {
       ? SHORT_TO_FIELD[rawKey]
       : (Object.prototype.hasOwnProperty.call(_targetFrame, rawKey) ? rawKey : null);
     if (!field) continue;
-    const val = clampSafe01(rawVal);
+    const val = clamp01(rawVal);
     if (val > 0.0005) {
       _targetFrame[field] = val;
       anyNonZero = true;
@@ -329,40 +325,40 @@ export function scaleSpeechFrameForProfile(src, outFrame, renderProfile, isAsmrW
     cheekScale = 0.0;
   }
 
-  let browInner = clampSafe01(src.browInnerUp * browScale);
-  let browOuter = clampSafe01(src.browOuterUp * browScale);
+  let browInner = clamp01(src.browInnerUp * browScale);
+  let browOuter = clamp01(src.browOuterUp * browScale);
   if (isAsmrWhisper) {
     browInner = Math.min(browInner, 0.14);
     browOuter = Math.min(browOuter, 0.10);
   }
   const vowelScale = isAsmrWhisper ? 0.54 : (isPbr ? 0.94 : 0.86);
 
-  outFrame.jawOpen = clampSafe01(src.jawOpen * jawScale);
-  outFrame.mouthClose = clampSafe01(src.mouthClose * (isAsmrWhisper ? 0.72 : 1.0));
-  outFrame.mouthFunnel = clampSafe01(src.mouthFunnel * mouthScale);
-  outFrame.mouthPucker = clampSafe01(src.mouthPucker * mouthScale);
-  outFrame.mouthRollLower = clampSafe01(src.mouthRollLower * mouthScale);
-  outFrame.mouthRollUpper = clampSafe01(src.mouthRollUpper * mouthScale);
-  outFrame.mouthPress = clampSafe01(src.mouthPress * (isAsmrWhisper ? 0.70 : mouthScale));
-  outFrame.mouthStretch = clampSafe01(src.mouthStretch * stretchScale);
-  outFrame.mouthSmile = clampSafe01(src.mouthSmile * (negativeMood ? 0.15 : (severeThermal ? 0.0 : mouthScale)));
-  outFrame.mouthLowerDown = clampSafe01(src.mouthLowerDown * jawScale);
-  outFrame.mouthUpperUp = clampSafe01(src.mouthUpperUp * mouthScale);
-  outFrame.mouthShrugUpper = clampSafe01(src.mouthShrugUpper * mouthScale);
-  outFrame.tongueOut = clampSafe01(src.tongueOut * tongueScale);
+  outFrame.jawOpen = clamp01(src.jawOpen * jawScale);
+  outFrame.mouthClose = clamp01(src.mouthClose * (isAsmrWhisper ? 0.72 : 1.0));
+  outFrame.mouthFunnel = clamp01(src.mouthFunnel * mouthScale);
+  outFrame.mouthPucker = clamp01(src.mouthPucker * mouthScale);
+  outFrame.mouthRollLower = clamp01(src.mouthRollLower * mouthScale);
+  outFrame.mouthRollUpper = clamp01(src.mouthRollUpper * mouthScale);
+  outFrame.mouthPress = clamp01(src.mouthPress * (isAsmrWhisper ? 0.70 : mouthScale));
+  outFrame.mouthStretch = clamp01(src.mouthStretch * stretchScale);
+  outFrame.mouthSmile = clamp01(src.mouthSmile * (negativeMood ? 0.15 : (severeThermal ? 0.0 : mouthScale)));
+  outFrame.mouthLowerDown = clamp01(src.mouthLowerDown * jawScale);
+  outFrame.mouthUpperUp = clamp01(src.mouthUpperUp * mouthScale);
+  outFrame.mouthShrugUpper = clamp01(src.mouthShrugUpper * mouthScale);
+  outFrame.tongueOut = clamp01(src.tongueOut * tongueScale);
 
   outFrame.browInnerUp = browInner;
   outFrame.browOuterUp = browOuter;
-  outFrame.cheekSquint = clampSafe01(src.cheekSquint * cheekScale);
-  outFrame.breathInhale = clampSafe01(src.breathInhale * (isAsmrWhisper ? 0.75 : 1.0));
-  outFrame.syllableStress = clampSafe01(src.syllableStress * (severeThermal ? 0.0 : 1.0));
-  outFrame.audioRms = clampSafe01(src.audioRms);
+  outFrame.cheekSquint = clamp01(src.cheekSquint * cheekScale);
+  outFrame.breathInhale = clamp01(src.breathInhale * (isAsmrWhisper ? 0.75 : 1.0));
+  outFrame.syllableStress = clamp01(src.syllableStress * (severeThermal ? 0.0 : 1.0));
+  outFrame.audioRms = clamp01(src.audioRms);
 
-  outFrame.aa = clampSafe01(src.aa * vowelScale);
-  outFrame.ih = clampSafe01(src.ih * vowelScale);
-  outFrame.ou = clampSafe01(src.ou * vowelScale);
-  outFrame.ee = clampSafe01(src.ee * vowelScale);
-  outFrame.oh = clampSafe01(src.oh * vowelScale);
+  outFrame.aa = clamp01(src.aa * vowelScale);
+  outFrame.ih = clamp01(src.ih * vowelScale);
+  outFrame.ou = clamp01(src.ou * vowelScale);
+  outFrame.ee = clamp01(src.ee * vowelScale);
+  outFrame.oh = clamp01(src.oh * vowelScale);
 }
 
 function populateArkitSpeechWeightMap(frame) {
@@ -636,44 +632,44 @@ export function evaluateAcousticFrameForTest(samples, sampleRate = 24000, prevRm
     const p = s1[k] * s1[k] + s2[k] * s2[k] - c * s1[k] * s2[k];
     return (p > 1e-12 ? Math.sqrt(p) : 0) * norm;
   });
-  const loudness = clampSafe01((rms - 0.014) * 4.2);
-  const onset = clampSafe01((rms - Math.max(0, prevRms)) * 6.5);
+  const loudness = clamp01((rms - 0.014) * 4.2);
+  const onset = clamp01((rms - Math.max(0, prevRms)) * 6.5);
   const totalBand = e[0] + e[1] + e[2] + e[3] + e[4] + e[5] + 1e-5;
   const rF1L = e[1] / totalBand;
   const rF1H = e[2] / totalBand;
   const rF2L = e[3] / totalBand;
   const rF2H = e[4] / totalBand;
   const rFric = e[5] / totalBand;
-  const fric = clampSafe01(rFric * 2.2 + Math.max(0, zcr - 0.22) * 2.5);
-  const openScore = clampSafe01((rF1H * 2.4 + rF2L * 0.7) * (1 - fric * 0.75));
-  const roundScore = clampSafe01((rF1L * 2.4) * (1 - rF2H * 0.85) * (1 - rF1H * 0.65) * (1 - fric * 0.75));
-  const spreadScore = clampSafe01((rF2H * 2.3 + rF1L * 0.25) * (1 - fric * 0.35));
+  const fric = clamp01(rFric * 2.2 + Math.max(0, zcr - 0.22) * 2.5);
+  const openScore = clamp01((rF1H * 2.4 + rF2L * 0.7) * (1 - fric * 0.75));
+  const roundScore = clamp01((rF1L * 2.4) * (1 - rF2H * 0.85) * (1 - rF1H * 0.65) * (1 - fric * 0.75));
+  const spreadScore = clamp01((rF2H * 2.3 + rF1L * 0.25) * (1 - fric * 0.35));
   const chordSum = openScore + roundScore + spreadScore + 1e-4;
   const wOpen = openScore / chordSum;
   const wRound = roundScore / chordSum;
   const wSpread = spreadScore / chordSum;
-  const aa = clampSafe01(loudness * (wOpen * 1.05) * (1 - fric * 0.75));
-  const oh = clampSafe01(loudness * (wOpen * 0.32 + wRound * 0.62) * (1 - fric * 0.65));
-  const ou = clampSafe01(loudness * (wRound * 0.92) * (1 - rF1H * 0.60) * (1 - fric * 0.70));
-  const ih = clampSafe01(loudness * (wSpread * 0.78 + fric * 0.26));
-  const ee = clampSafe01(loudness * (wSpread * 0.62 + wOpen * 0.18));
-  const jawOpen = clampSafe01(loudness * (0.76 * wOpen + 0.34 * wRound + 0.22 * wSpread) * (1 - fric * 0.65) + fric * loudness * 0.14);
-  const stress = clampSafe01(onset * 0.70 + Math.max(0, loudness - 0.55) * 0.65);
+  const aa = clamp01(loudness * (wOpen * 1.05) * (1 - fric * 0.75));
+  const oh = clamp01(loudness * (wOpen * 0.32 + wRound * 0.62) * (1 - fric * 0.65));
+  const ou = clamp01(loudness * (wRound * 0.92) * (1 - rF1H * 0.60) * (1 - fric * 0.70));
+  const ih = clamp01(loudness * (wSpread * 0.78 + fric * 0.26));
+  const ee = clamp01(loudness * (wSpread * 0.62 + wOpen * 0.18));
+  const jawOpen = clamp01(loudness * (0.76 * wOpen + 0.34 * wRound + 0.22 * wSpread) * (1 - fric * 0.65) + fric * loudness * 0.14);
+  const stress = clamp01(onset * 0.70 + Math.max(0, loudness - 0.55) * 0.65);
   const neg = String(currentEmotion || 'neutral').toLowerCase();
   const negativeMood = neg === 'angry' || neg === 'sad';
   const out = createZeroFrame();
   out.jawOpen = jawOpen;
-  out.mouthFunnel = clampSafe01(loudness * (oh * 0.72 + ou * 0.38 + fric * 0.22));
-  out.mouthPucker = clampSafe01(loudness * (ou * 0.85 + oh * 0.24));
-  out.mouthRollLower = clampSafe01(fric * loudness * 0.34);
-  out.mouthStretch = clampSafe01(loudness * (spreadScore * 0.72 + fric * 0.52));
-  out.mouthSmile = clampSafe01((negativeMood ? 0.05 : 1.0) * loudness * (ee * 0.45 + ih * 0.28));
-  out.mouthLowerDown = clampSafe01(jawOpen * 0.48);
-  out.mouthUpperUp = clampSafe01(loudness * (fric * 0.30 + ih * 0.24));
-  out.mouthShrugUpper = clampSafe01(fric * loudness * 0.18);
-  out.browInnerUp = clampSafe01(stress * 0.34);
-  out.browOuterUp = clampSafe01(stress * 0.24);
-  out.cheekSquint = negativeMood ? 0 : clampSafe01(loudness * 0.22 + stress * 0.16);
+  out.mouthFunnel = clamp01(loudness * (oh * 0.72 + ou * 0.38 + fric * 0.22));
+  out.mouthPucker = clamp01(loudness * (ou * 0.85 + oh * 0.24));
+  out.mouthRollLower = clamp01(fric * loudness * 0.34);
+  out.mouthStretch = clamp01(loudness * (spreadScore * 0.72 + fric * 0.52));
+  out.mouthSmile = clamp01((negativeMood ? 0.05 : 1.0) * loudness * (ee * 0.45 + ih * 0.28));
+  out.mouthLowerDown = clamp01(jawOpen * 0.48);
+  out.mouthUpperUp = clamp01(loudness * (fric * 0.30 + ih * 0.24));
+  out.mouthShrugUpper = clamp01(fric * loudness * 0.18);
+  out.browInnerUp = clamp01(stress * 0.34);
+  out.browOuterUp = clamp01(stress * 0.24);
+  out.cheekSquint = negativeMood ? 0 : clamp01(loudness * 0.22 + stress * 0.16);
   out.syllableStress = stress;
   out.audioRms = loudness;
   out.aa = aa;

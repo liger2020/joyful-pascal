@@ -13,6 +13,11 @@ import { DRACOLoader } from '../lib/DRACOLoader.js';
 import { KTX2Loader } from '../lib/KTX2Loader.js';
 import { viewerState, boneMap, boneWorldQuats } from './state.js';
 import { sceneContext } from './scene.js';
+import {
+  normalizeToken,
+  isModularWardrobeSubtree,
+  disposeObjectSubtree,
+} from './mathAndDisposeUtils.js';
 
 export const LAYER_ROOT_PREFIX = 'MiyukiModularLayer_';
 export const CUSTOM_ACCESSORY_URL_PREFIX = 'https://appassets.androidplatform.net/custom-accessories/';
@@ -162,10 +167,6 @@ const _tmpBox = new THREE.Box3();
 const _tmpSize = new THREE.Vector3();
 const _tmpCenter = new THREE.Vector3();
 
-function normalizeToken(raw) {
-  return String(raw || '').trim().replace(/[\s_-]+/g, '').toLowerCase();
-}
-
 /**
  * Returns true if the texture is a viewer-wide shared weave DataTexture that must NEVER be disposed
  * when unloading avatars or swapping modular layers.
@@ -182,13 +183,7 @@ export function isSharedWardrobeTexture(tex) {
  * @returns {boolean}
  */
 export function isModularWardrobeLayerObject(obj) {
-  let cur = obj;
-  while (cur) {
-    if (cur.userData && cur.userData.isModularWardrobeLayer) return true;
-    if (typeof cur.name === 'string' && cur.name.startsWith(LAYER_ROOT_PREFIX)) return true;
-    cur = cur.parent;
-  }
-  return false;
+  return isModularWardrobeSubtree(obj, LAYER_ROOT_PREFIX);
 }
 
 /**
@@ -998,48 +993,7 @@ function attachWrapperToBone(wrapper, boneName) {
 
 function disposeObjectSubtreeResources(rootObj) {
   if (!rootObj) return;
-  if (rootObj.parent) {
-    rootObj.parent.remove(rootObj);
-  }
-  const geometries = new Set();
-  const materials = new Set();
-  const textures = new Set();
-
-  rootObj.traverse((node) => {
-    if (!node) return;
-    if (node.geometry) geometries.add(node.geometry);
-    if (node.material) {
-      const mats = Array.isArray(node.material) ? node.material : [node.material];
-      for (const m of mats) {
-        if (!m) continue;
-        materials.add(m);
-        for (const prop of Object.keys(m)) {
-          if (prop === 'envMap') {
-            m.envMap = null;
-            continue;
-          }
-          const val = m[prop];
-          if (val && val.isTexture) {
-            if (isSharedWardrobeTexture(val)) {
-              m[prop] = null;
-            } else {
-              textures.add(val);
-            }
-          }
-        }
-      }
-    }
-  });
-
-  for (const tex of textures) {
-    if (typeof tex.dispose === 'function') tex.dispose();
-  }
-  for (const mat of materials) {
-    if (typeof mat.dispose === 'function') mat.dispose();
-  }
-  for (const geo of geometries) {
-    if (typeof geo.dispose === 'function') geo.dispose();
-  }
+  disposeObjectSubtree(rootObj, { isSharedTexture: isSharedWardrobeTexture });
   _disposeCount++;
 }
 

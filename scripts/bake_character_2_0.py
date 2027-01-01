@@ -17,6 +17,12 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from io_utils import load_glb, pad4_bytes, save_glb  # noqa: E402
+
 CUSTOM_EXPRESSION_NAMES = [
     "Body_Bust_Size",
     "Body_Waist_Slim",
@@ -39,43 +45,6 @@ REQUIRED_PRESETS = [
     "blink", "blinkLeft", "blinkRight",
     "lookUp", "lookDown", "lookLeft", "lookRight",
 ]
-
-
-def pad4_bytes(buf: bytearray, pad_byte: int = 0) -> None:
-    while len(buf) % 4 != 0:
-        buf.append(pad_byte)
-
-
-def load_glb(path: str) -> tuple[dict, bytearray]:
-    with open(path, "rb") as f:
-        magic, ver, _ = struct.unpack("<III", f.read(12))
-        if magic != 0x46546C67 or ver != 2:
-            raise ValueError(f"Invalid glTF2/VRM header in {path}")
-        json_len, json_type = struct.unpack("<II", f.read(8))
-        if json_type != 0x4E4F534A:
-            raise ValueError("Missing JSON chunk")
-        gltf = json.loads(f.read(json_len).decode("utf-8"))
-        bin_len, bin_type = struct.unpack("<II", f.read(8))
-        if bin_type != 0x004E4942:
-            raise ValueError("Missing BIN chunk")
-        bin_data = bytearray(f.read(bin_len))
-    return gltf, bin_data
-
-
-def save_glb(path: str, gltf: dict, bin_data: bytearray) -> int:
-    pad4_bytes(bin_data, 0x00)
-    gltf["buffers"][0]["byteLength"] = len(bin_data)
-    json_bytes = bytearray(json.dumps(gltf, separators=(",", ":")).encode("utf-8"))
-    pad4_bytes(json_bytes, 0x20)
-    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(struct.pack("<III", 0x46546C67, 2, total_len))
-        f.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))
-        f.write(json_bytes)
-        f.write(struct.pack("<II", len(bin_data), 0x004E4942))
-        f.write(bin_data)
-    return total_len
 
 
 def read_accessor_array(gltf: dict, bin_data: bytearray, acc_idx: int) -> np.ndarray:

@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { viewerState } from './state.js';
+import { sanitizeFinite } from './mathAndDisposeUtils.js';
 
 export const FEATURE_DIM = 24;
 export const FEATURE_WEIGHTS = Object.freeze([
@@ -40,11 +41,6 @@ export const LOCOMOTION_BONES = Object.freeze([
   'rightLowerArm',
   'head',
 ]);
-
-function sanitizeFinite(v, fallback = 0) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 /**
  * Exact scalar critically-damped spring step toward zero matching u7_motion_matching_depth_ik_vectors.json.

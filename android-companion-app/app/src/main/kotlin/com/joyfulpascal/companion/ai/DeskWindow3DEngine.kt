@@ -116,7 +116,6 @@ object DeskWindow3DEngine {
   const val DEFAULT_IPD_M = 0.050f
   const val MAX_SCREEN_DISPARITY_FRACTION = 0.025f
   const val DISPARITY_REFERENCE_DEPTH_RATIO = 0.35f / 1.35f
-  const val HOLO_CHALK_PARALLAX_SCALE = 0.50f
   const val MAX_VIRTUAL_SHIFT_FRACTION_X = 0.72f
   const val MAX_VIRTUAL_SHIFT_FRACTION_Y = 0.65f
   const val PHONE_TILT_MAX_SHIFT_X_M = 0.13f

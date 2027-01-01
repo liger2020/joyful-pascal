@@ -1,9 +1,6 @@
 package com.joyfulpascal.companion.widget
 
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import androidx.core.content.edit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -184,17 +181,7 @@ object WidgetSummaryCache {
 
   fun requestWidgetRefresh(context: Context) {
     runCatching {
-      val appCtx = context.applicationContext
-      val mgr = AppWidgetManager.getInstance(appCtx) ?: return
-      val ids = mgr.getAppWidgetIds(ComponentName(appCtx, MiyukiQuickWidgetProvider::class.java))
-      if (ids != null && ids.isNotEmpty()) {
-        val updateIntent = Intent(appCtx, MiyukiQuickWidgetProvider::class.java).apply {
-          action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-          putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
-        }
-        appCtx.sendBroadcast(updateIntent)
-      }
-      MiyukiGlanceWidget.requestRefreshAsync(appCtx)
+      MiyukiGlanceWidget.requestRefreshAsync(context.applicationContext)
     }
   }
 }
