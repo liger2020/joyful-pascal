@@ -301,10 +301,6 @@ def _quat_exp(v: np.ndarray) -> np.ndarray:
     return _quat_norm(np.concatenate([np.cos(theta), v * scale], axis=-1))
 
 
-def _quat_from_rotvec(rotvec: np.ndarray) -> np.ndarray:
-    return _quat_exp(0.5 * np.asarray(rotvec, dtype=np.float64))
-
-
 def _quat_to_rotvec(q: np.ndarray) -> np.ndarray:
     return 2.0 * _quat_log(q)
 

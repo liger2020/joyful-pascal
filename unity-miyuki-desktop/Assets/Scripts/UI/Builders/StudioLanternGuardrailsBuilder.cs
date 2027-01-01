@@ -16,7 +16,6 @@ namespace JoyfulPascal.Desktop.UI
         public GameObject CardRoot;
         public TextMeshProUGUI StatusText;
         public TextMeshProUGUI CompassInsightText;
-        public TextMeshProUGUI NonMedicalNoticeText;
         public Toggle EnabledToggle;
         public Toggle AntiManipulationToggle;
         public Toggle HumanCompassToggle;
@@ -283,7 +282,7 @@ namespace JoyfulPascal.Desktop.UI
                 TextAlignmentOptions.TopLeft,
                 wrap: true);
 
-            ui.NonMedicalNoticeText = DesktopUiTheme.CreateText(
+            DesktopUiTheme.CreateText(
                 "LanternNonMedicalNotice",
                 card.transform,
                 theme,

@@ -369,13 +369,6 @@ namespace JoyfulPascal.Desktop.Creative
         public static readonly VirtualCameraResolutionPreset Preset1440p60 = new VirtualCameraResolutionPreset("1440p60", "1440p60", 2560, 1440, 60);
         public static readonly VirtualCameraResolutionPreset Preset4K60 = new VirtualCameraResolutionPreset("4K60", "4K60", 3840, 2160, 60);
 
-        public static readonly VirtualCameraResolutionPreset[] BroadcastPresets =
-        {
-            Preset1080p60,
-            Preset1440p60,
-            Preset4K60
-        };
-
         public static VirtualCameraResolutionPreset Resolve(string presetId)
         {
             string norm = (presetId ?? string.Empty).Trim().ToUpperInvariant().Replace(" ", string.Empty);

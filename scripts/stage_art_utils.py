@@ -14,7 +14,7 @@ import os
 import shutil
 import struct
 import zlib
-from typing import Iterable, Sequence
+from typing import Sequence
 
 try:
     import bmesh
@@ -429,13 +429,6 @@ def ensure_stage_vista_panoramas(
         shutil.copy2(src_vista, s_em)
         out["compat_emissive"] = d_em
     return out
-
-
-def gen_skyline_emission_tex(stage_name: str, filename: str, theme: str = "night", size: int = 512) -> str:
-    """Backward-compatible helper delegating to non-grid painterly panorama synthesis."""
-    mode = "Sunset" if theme == "sunset" else "Night"
-    arr = generate_procedural_vista_panorama(mode=mode, stage_theme="cafe" if theme == "sunset" else "loft", width=size, height=size)
-    return save_stage_texture_dual(stage_name, filename, arr)
 
 
 def make_pbr_mat(

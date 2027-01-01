@@ -80,11 +80,6 @@ namespace JoyfulPascal.Desktop.Desktop
             DeviceName = deviceName ?? string.Empty;
         }
 
-        public bool ContainsPoint(int x, int y)
-        {
-            return x >= Left && x < Right && y >= Top && y < Bottom;
-        }
-
         public long IntersectionArea(WindowRect rect)
         {
             int ix1 = Math.Max(Left, rect.X);

@@ -1229,7 +1229,7 @@ class MainScreenViewModel(
   // Round 2.4-B Bilingual Story, 3-Day Arc & VRMA Controls (delegated to AudioVoiceAndWidgetDelegate)
   fun startStoryEpisode(episodeId: String) { choreographyCoach.stopShowdown(commitResults = false); audioStoryWidgetDelegate.startStoryEpisode(episodeId) }
   fun cycleCompanionRoutineOverride() = bondDelegate.cycleRoutineOverride()
-  fun recordBondInteraction(interactionKind: String) = bondDelegate.recordInteraction(interactionKind)
+  private fun recordBondInteraction(interactionKind: String) = bondDelegate.recordInteraction(interactionKind)
   fun startTimeOfDayStory() { choreographyCoach.stopShowdown(commitResults = false); audioStoryWidgetDelegate.startTimeOfDayStory() }
   fun startOrResumeResearchArc() { choreographyCoach.stopShowdown(commitResults = false); audioStoryWidgetDelegate.startOrResumeResearchArc() }
   fun selectStoryChoice(choiceIndex: Int) = audioStoryWidgetDelegate.selectStoryChoice(choiceIndex)

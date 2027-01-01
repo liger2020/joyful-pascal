@@ -137,21 +137,6 @@ namespace JoyfulPascal.Miyuki.Core
         public int RegisteredInteractableCount => _markers.Count;
         public GameObject DeskRadioVisualRoot => _deskRadioVisualRoot;
 
-        public static ClickableRoomObjectKind ParseObjectKind(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return ClickableRoomObjectKind.None;
-            string n = raw.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
-            return n switch
-            {
-                "desklamp" or "lamp" or "light" => ClickableRoomObjectKind.DeskLamp,
-                "windowcurtains" or "curtains" or "curtain" or "window" => ClickableRoomObjectKind.WindowCurtains,
-                "radio" or "speaker" or "stereo" => ClickableRoomObjectKind.Radio,
-                "chair" or "deskchair" or "seat" => ClickableRoomObjectKind.Chair,
-                "balconyrail" or "balcony" or "rail" or "railing" => ClickableRoomObjectKind.BalconyRail,
-                _ => ClickableRoomObjectKind.None
-            };
-        }
-
         public bool HasInteractable(ClickableRoomObjectKind kind) =>
             _markers.TryGetValue(kind, out MiyukiRoomInteractableMarker marker) && marker != null;
 

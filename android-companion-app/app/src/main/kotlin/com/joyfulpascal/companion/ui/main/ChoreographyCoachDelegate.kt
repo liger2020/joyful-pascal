@@ -27,7 +27,6 @@ data class ChoreographyCoachUiState(
   val totalScore: Int = 0,
   val currentCombo: Int = 0,
   val maxCombo: Int = 0,
-  val liveSimilarity01: Float = 0f,
   val sessionAccuracy01: Float = 0f,
   val lastJudgment: ChoreographyCoachJudgment = ChoreographyCoachJudgment.NONE,
   val weakestLimb: ChoreographyCoachLimbGroup = ChoreographyCoachLimbGroup.NONE,
@@ -150,7 +149,6 @@ class ChoreographyCoachDelegate(
         totalScore = 0,
         currentCombo = 0,
         maxCombo = 0,
-        liveSimilarity01 = 0f,
         sessionAccuracy01 = 0f,
         lastJudgment = ChoreographyCoachJudgment.NONE,
         weakestLimb = ChoreographyCoachLimbGroup.NONE,
@@ -335,7 +333,6 @@ class ChoreographyCoachDelegate(
           totalScore = nextScore,
           currentCombo = nextCombo,
           maxCombo = nextMaxCombo,
-          liveSimilarity01 = eval.similarity01,
           sessionAccuracy01 = acc,
           lastJudgment = eval.judgment,
           weakestLimb = eval.weakestLimb,
@@ -349,7 +346,6 @@ class ChoreographyCoachDelegate(
         )
       } else {
         _state.value = cur.copy(
-          liveSimilarity01 = eval.similarity01,
           coachingHint = eval.coachingHint
         )
       }

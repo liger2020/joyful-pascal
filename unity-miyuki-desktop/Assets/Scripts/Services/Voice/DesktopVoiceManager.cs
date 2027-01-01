@@ -53,7 +53,6 @@ namespace JoyfulPascal.Desktop.Voice
         private readonly AudioSource _injectedAudioSource;
         private IVoiceSidecarManager _sidecarManager;
 
-        private CompanionContext _context;
         private CompanionEventBus _eventBus;
         private MiyukiUnityBridge _bridge;
         private AudioSource _audioSource;
@@ -184,13 +183,6 @@ namespace JoyfulPascal.Desktop.Voice
             _hasCompanionMoodProsody = true;
         }
 
-        public void ClearCompanionMoodProsody()
-        {
-            _hasCompanionMoodProsody = false;
-            _companionMoodRateMultiplier = 1.0f;
-            _companionMoodPitchMultiplier = 1.0f;
-            _companionMoodEmotionHint = "neutral";
-        }
         public bool IsSpeaking => _isSapiActive || _isNeuralAudioActive || _pendingWebRequest != null || _speechQueue.Count > 0;
         public bool IsTtsEnabled => _ttsEnabled;
         public bool IsNeuralTtsEnabled => _neuralTtsEnabled;
@@ -227,7 +219,7 @@ namespace JoyfulPascal.Desktop.Voice
 
         public void Initialize(CompanionContext context)
         {
-            _context = context ?? throw new ArgumentNullException(nameof(context));
+            if (context == null) throw new ArgumentNullException(nameof(context));
             _eventBus = context.EventBus;
             _bridge = context.Bridge;
 

@@ -54,7 +54,6 @@ namespace JoyfulPascal.Miyuki.Core
 
         public event Action<bool> OnGroupDanceStateChanged;
         public event Action<bool> OnSharedRoomHangoutStateChanged;
-        public event Action<int> OnSoloistChanged;
 
         public bool IsGroupDanceActive => _isGroupDanceActive;
         public bool IsSharedRoomHangoutActive => _isSharedRoomHangoutActive;
@@ -80,8 +79,6 @@ namespace JoyfulPascal.Miyuki.Core
             if (externalVrmLoader != null) _externalVrmLoader = externalVrmLoader;
         }
 
-        public void SetAudioSource(IMiyukiDanceAudioSource audioSource) => _audioSource = audioSource;
-        public void SetUrpRig(IMiyukiUrpRig urpRig) => _urpRig = urpRig;
         public void SetVrmLoader(Func<string, CancellationToken, Task<GameObject>> externalVrmLoader) => _externalVrmLoader = externalVrmLoader;
 
         public void SetExternalRoutineData(VmdMotionData vmdData, VmdMotionData cameraVmd = null)
@@ -512,7 +509,6 @@ namespace JoyfulPascal.Miyuki.Core
                 if (nextSoloist != _currentSoloistSlotIndex)
                 {
                     _currentSoloistSlotIndex = nextSoloist;
-                    OnSoloistChanged?.Invoke(_currentSoloistSlotIndex);
                 }
                 camDir.SetGroupSoloistTarget(GetSlotHipsWorldPosition(_currentSoloistSlotIndex));
             }

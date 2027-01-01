@@ -124,7 +124,7 @@ namespace JoyfulPascal.Desktop.UI
 
             DesktopUiTheme.CreateText("QuietHdr", content, theme, "4. Quiet Companion Reactions", 11f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.WizardQuietReactionsToggle = DesktopUiTheme.CreateToggle("WizardQuietToggle", content, theme, "Quiet Focus Stretch & Late-Night Warmth", 11f, false);
-            view.WizardTipsText = DesktopUiTheme.CreateText(
+            DesktopUiTheme.CreateText(
                 "WizardTips",
                 content,
                 theme,
@@ -297,7 +297,6 @@ namespace JoyfulPascal.Desktop.UI
             var cardLe = qrCard.gameObject.AddComponent<LayoutElement>();
             cardLe.preferredWidth = 174f;
             cardLe.preferredHeight = 174f;
-            view.LanSyncQrCardRoot = qrCard.gameObject;
 
             var qrRawGo = new GameObject("LanSyncQrRawImage", typeof(RectTransform), typeof(RawImage));
             qrRawGo.transform.SetParent(qrCard.transform, false);

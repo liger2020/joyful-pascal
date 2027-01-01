@@ -39,10 +39,7 @@ data class QuietPulseUiState(
   val preferences: QuietPulsePreferences = QuietPulsePreferences(),
   val indicators: List<QuietPulseIndicator> = emptyList(),
   val lastStatusSummary: String = "Quiet Pocket Link off (opt-in • RAM-only • ASMR-safe)",
-  val bleConnected: Boolean = false,
-  val bleDeviceLabel: String = "No BLE Wearable",
-  val isThermalPaused: Boolean = false,
-  val isPollLoopArmed: Boolean = false
+  val isThermalPaused: Boolean = false
 )
 
 /**
@@ -511,12 +508,10 @@ class QuietPulseDelegate(
     val snapPrefs: QuietPulsePreferences
     val snapIndicators: List<QuietPulseIndicator>
     val snapThermal: Boolean
-    val pollArmed: Boolean
     synchronized(stateLock) {
       snapPrefs = prefs
       snapIndicators = indicatorRing.toList()
       snapThermal = isSevereThermal
-      pollArmed = pollJob?.isActive == true
     }
     val fallbackSummary = when {
       !snapPrefs.enabled -> "Quiet Pocket Link off (opt-in • RAM-only • ASMR-safe)"
@@ -532,10 +527,7 @@ class QuietPulseDelegate(
         preferences = snapPrefs,
         indicators = snapIndicators,
         lastStatusSummary = statusOverride ?: fallbackSummary,
-        bleConnected = bleProvider.isConnected,
-        bleDeviceLabel = bleProvider.deviceLabel,
-        isThermalPaused = snapThermal,
-        isPollLoopArmed = pollArmed
+        isThermalPaused = snapThermal
       )
     }
   }

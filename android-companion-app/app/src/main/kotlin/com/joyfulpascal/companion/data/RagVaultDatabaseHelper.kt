@@ -510,15 +510,4 @@ internal class RagVaultDatabaseHelper(
     db.insertWithOnConflict("rag_concept_graph", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     return VaultPersistResult.PERSISTED
   }
-
-  fun loadConceptGraphOrNull(): StudyConceptGraph? {
-    val db = openWritableOrNull() ?: return null
-    return runCatching {
-      db.rawQuery("SELECT payload_enc FROM rag_concept_graph WHERE graph_id = 1", null).use { cur ->
-        if (!cur.moveToFirst()) return null
-        val dec = cryptoManager.decrypt(cur.getString(0))
-        if (cryptoManager.isEncrypted(dec)) null else json.decodeFromString<StudyConceptGraph>(dec)
-      }
-    }.getOrNull()
-  }
 }

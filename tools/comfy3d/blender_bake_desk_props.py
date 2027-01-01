@@ -25,7 +25,7 @@ import zlib
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
 
 def parse_args():

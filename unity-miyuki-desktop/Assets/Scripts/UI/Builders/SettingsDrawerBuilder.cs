@@ -281,7 +281,7 @@ namespace JoyfulPascal.Desktop.UI
 
             view.CycleMonitorButton = DesktopUiTheme.CreateButton("CycleMonitorBtn", col, theme, "Cycle Monitor", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out _);
             view.OpenSetupWizardDesktopButton = DesktopUiTheme.CreateButton("OpenSetupWizardDesktopBtn", col, theme, "Setup & Health Wizard", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, true, out _);
-            view.HotkeyDisplayText = DesktopUiTheme.CreateText("HotkeyInfo", col, theme, "Hotkeys: Ctrl+Shift+M (Summon) • Ctrl+Shift+Space (PTT)", 10.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
+            DesktopUiTheme.CreateText("HotkeyInfo", col, theme, "Hotkeys: Ctrl+Shift+M (Summon) • Ctrl+Shift+Space (PTT)", 10.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
             view.StartupToggle = DesktopUiTheme.CreateToggle("StartupToggle", col, theme, "Launch on Windows Startup", 12f, false);
 
             return col.gameObject;

@@ -20,8 +20,6 @@ import kotlinx.coroutines.withContext
 data class DeskWindow3DUiState(
   val preferences: DeskWindow3DPreferences = DeskWindow3DPreferences(),
   val isEffectivelyActive: Boolean = false,
-  val effectiveMode: DeskWindow3DMode = DeskWindow3DMode.OFF,
-  val yieldReason: String = "Disabled",
   val statusSummary: String = "3D Desk Window OFF (Opt-In • RAM-only)"
 )
 
@@ -198,9 +196,7 @@ class DeskWindow3DDelegate(
       resetEphemeralPoseLocked()
       _state.update {
         it.copy(
-          isEffectivelyActive = false,
-          effectiveMode = DeskWindow3DMode.OFF,
-          yieldReason = "Cancelled"
+          isEffectivelyActive = false
         )
       }
       viewportController.clearDeskWindow3D()
@@ -261,8 +257,6 @@ class DeskWindow3DDelegate(
       _state.update {
         it.copy(
           isEffectivelyActive = false,
-          effectiveMode = DeskWindow3DMode.OFF,
-          yieldReason = yieldReason,
           statusSummary = summary
         )
       }
@@ -297,8 +291,6 @@ class DeskWindow3DDelegate(
     _state.update {
       it.copy(
         isEffectivelyActive = true,
-        effectiveMode = effMode,
-        yieldReason = "",
         statusSummary = summary
       )
     }

@@ -23,11 +23,9 @@ namespace JoyfulPascal.Miyuki.Core
 
         private Color _goalFillCol = Color.white;
         private float _goalFillInt = 0.35f;
-        private Vector3 _goalFillPos = new Vector3(-1.6f, 1.5f, 2.0f);
 
         private Color _goalRimCol = Color.white;
         private float _goalRimInt = 0.45f;
-        private Vector3 _goalRimPos = new Vector3(0f, 2.2f, -2.4f);
         private MiyukiAvatarContext _context;
 
         public void BindContext(MiyukiAvatarContext context) => _context = context;
@@ -142,10 +140,8 @@ namespace JoyfulPascal.Miyuki.Core
             _goalKeyPos = keyPos;
             _goalFillCol = fillCol;
             _goalFillInt = fillInt;
-            _goalFillPos = fillPos;
             _goalRimCol = rimCol;
             _goalRimInt = rimInt;
-            _goalRimPos = rimPos;
 
             if (immediate || !Application.isPlaying)
             {

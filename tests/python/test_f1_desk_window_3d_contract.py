@@ -11,8 +11,6 @@ import socket
 import sys
 from pathlib import Path
 
-import pytest
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MOCAP_DIR = REPO_ROOT / "tools" / "mocap"
 if str(MOCAP_DIR) not in sys.path:

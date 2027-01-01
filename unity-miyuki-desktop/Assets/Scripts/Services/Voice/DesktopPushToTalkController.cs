@@ -37,7 +37,6 @@ namespace JoyfulPascal.Desktop.Voice
         private readonly Func<bool> _startCaptureOverride;
         private readonly Func<CapturedAudioBuffer> _stopCaptureOverride;
 
-        private CompanionContext _context;
         private CompanionEventBus _eventBus;
         private MiyukiUnityBridge _bridge;
         private IWindowNativeAdapter _windowAdapter;
@@ -78,7 +77,7 @@ namespace JoyfulPascal.Desktop.Voice
 
         public void Initialize(CompanionContext context)
         {
-            _context = context ?? throw new ArgumentNullException(nameof(context));
+            if (context == null) throw new ArgumentNullException(nameof(context));
             _eventBus = context.EventBus;
             _bridge = context.Bridge;
             _windowAdapter = context.WindowAdapter ?? (context.TryGetService(out IWindowNativeAdapter adapter) ? adapter : null);
@@ -114,7 +113,6 @@ namespace JoyfulPascal.Desktop.Voice
                 int pos = Microphone.GetPosition(_activeMicDevice);
                 float level = SampleRecentMicLevel(_micClip, pos);
                 _bridge?.SetListening(true, Mathf.Clamp(0.35f + level * 2.5f, 0.25f, 1.0f));
-                _eventBus?.Publish(new PushToTalkStateChangedEvent(true, level, "Listening..."));
             }
         }
 
@@ -215,12 +213,10 @@ namespace JoyfulPascal.Desktop.Voice
             if (!started)
             {
                 _bridge?.SetListening(false, 0f);
-                _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "No microphone detected."));
                 return false;
             }
 
             _isRecording = true;
-            _eventBus?.Publish(new PushToTalkStateChangedEvent(true, 0.25f, "Listening (Ctrl+Shift+Space to send)..."));
             return true;
         }
 
@@ -252,12 +248,10 @@ namespace JoyfulPascal.Desktop.Voice
                 }
 
                 _bridge?.SetListening(false, 0f);
-                _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Transcribing..."));
 
                 float[] trimmed = WavPcmParser.TrimSilence(buffer.Samples, buffer.Channels);
                 if (trimmed.Length == 0 || !WavPcmParser.HasSpeechActivity(trimmed))
                 {
-                    _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "No speech detected."));
                     return string.Empty;
                 }
 
@@ -277,7 +271,6 @@ namespace JoyfulPascal.Desktop.Voice
 
                 if (_sttProvider == null)
                 {
-                    _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Whisper STT unavailable."));
                     return string.Empty;
                 }
 
@@ -304,7 +297,6 @@ namespace JoyfulPascal.Desktop.Voice
                     }
                 }
 
-                _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, clean.Length > 0 ? "Transcript sent." : "Empty transcript."));
                 return clean;
             }
             catch (OperationCanceledException)
@@ -314,23 +306,12 @@ namespace JoyfulPascal.Desktop.Voice
             catch (Exception ex)
             {
                 Debug.LogWarning($"[DesktopPushToTalkController] Transcription error: {ex.Message}");
-                _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Transcription failed."));
                 return string.Empty;
             }
             finally
             {
                 _isTranscribing = false;
             }
-        }
-
-        public async Task<bool> ProbeWhisperHealthAsync(string urlOverride = null, CancellationToken ct = default)
-        {
-            if (_sttProvider == null) return false;
-            string url = !string.IsNullOrWhiteSpace(urlOverride) ? urlOverride.Trim() : _whisperUrl;
-            using var linkedCts = _transcribeCts != null
-                ? CancellationTokenSource.CreateLinkedTokenSource(_transcribeCts.Token, ct)
-                : CancellationTokenSource.CreateLinkedTokenSource(ct);
-            return await _sttProvider.ProbeHealthAsync(url, linkedCts.Token);
         }
 
         private void HandlePushToTalkHotkeyPressed()

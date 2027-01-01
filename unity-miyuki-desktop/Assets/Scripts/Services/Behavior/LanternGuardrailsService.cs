@@ -429,7 +429,6 @@ namespace JoyfulPascal.Desktop.Behavior
             p.quietHoursEndHour = Math.Clamp(endHour, 0, 23);
         });
         public void SetMarathonMinutes(int minutes) => UpdatePreferences(p => p.marathonMinutesThreshold = Math.Clamp(minutes, 45, 360));
-        public void SetCooldownMinutes(int minutes) => UpdatePreferences(p => p.cooldownMinutes = Math.Clamp(minutes, 15, 240));
         public void SetAntiManipulationAudit(bool enabled) => UpdatePreferences(p => p.antiManipulationAuditEnabled = enabled);
         public void SetHumanConnectionCompass(bool enabled) => UpdatePreferences(p => p.humanConnectionCompassEnabled = enabled);
         public void SetLocalReflectionPass(bool enabled) => UpdatePreferences(p => p.localReflectionPassEnabled = enabled);
@@ -475,44 +474,6 @@ namespace JoyfulPascal.Desktop.Behavior
                 summary = _statusSummary;
             }
             PublishStateChanged(snapshot, lastEval, summary);
-        }
-
-        public bool MarkAuditOutcome(string entryId, LanternUserOutcome outcome)
-        {
-            if (string.IsNullOrWhiteSpace(entryId)) return false;
-            LanternGuardrailsState snapshot = null;
-            LanternTurnEvaluation lastEval = null;
-            string summary = string.Empty;
-            bool updated = false;
-
-            lock (_gate)
-            {
-                long nowMs = _clock.UtcNowMs;
-                for (int i = 0; i < _state.auditLog.Count; i++)
-                {
-                    if (string.Equals(_state.auditLog[i].entryId, entryId, StringComparison.Ordinal))
-                    {
-                        _state.auditLog[i].userOutcome = LanternGuardrailsSolver.ToOutcomeString(outcome);
-                        _state.auditLog[i].updatedAtUtcMs = Math.Max(nowMs, _state.auditLog[i].updatedAtUtcMs + 1L);
-                        updated = true;
-                        break;
-                    }
-                }
-                if (updated)
-                {
-                    PersistStateLocked();
-                    UpdateStatusSummaryLocked();
-                    snapshot = _state.Clone();
-                    lastEval = _lastEvaluation;
-                    summary = _statusSummary;
-                }
-            }
-
-            if (updated)
-            {
-                PublishStateChanged(snapshot, lastEval, summary);
-            }
-            return updated;
         }
 
         public void ClearAuditLog()

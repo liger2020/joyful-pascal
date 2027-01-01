@@ -138,11 +138,6 @@ namespace JoyfulPascal.Desktop.Behavior
             lock (_gate) return _prefs.Clone();
         }
 
-        public IReadOnlyList<QuietPulseIndicatorEntry> GetIndicatorsSnapshot()
-        {
-            lock (_gate) return _indicatorRing.ToArray();
-        }
-
         public void SetEnabled(bool enabled)
         {
             if (_disposed) return;

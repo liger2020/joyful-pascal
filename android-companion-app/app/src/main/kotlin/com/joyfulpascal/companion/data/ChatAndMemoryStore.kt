@@ -120,12 +120,6 @@ internal class ChatAndMemoryStore(
     }
   }
 
-  suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = withContext(ioDispatcher) {
-    synchronized(repoLock) {
-      loadChatHistoryLocked(limit)
-    }
-  }
-
   suspend fun loadChatHistoryPage(limit: Int = 60, beforeTimestampMs: Long? = null): ChatHistoryPage = withContext(ioDispatcher) {
     synchronized(repoLock) {
       loadChatHistoryPageLocked(limit.coerceIn(1, 200), beforeTimestampMs)

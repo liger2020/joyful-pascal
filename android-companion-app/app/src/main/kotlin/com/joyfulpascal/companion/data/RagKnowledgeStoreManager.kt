@@ -29,7 +29,6 @@ internal class RagKnowledgeStoreManager(
 
   private val sqliteVault: RagVaultDatabaseHelper? = context?.let { RagVaultDatabaseHelper(it, json, cryptoManager) }
   private val jvmVectorCache = HashMap<String, Map<String, QuantizedVector>>()
-  private var jvmConceptGraph: StudyConceptGraph = StudyConceptGraph()
   private val persistedShardFingerprints = HashMap<String, Pair<String, Int>>()
   @Volatile private var prefsDecryptBlocked: Boolean = false
 
@@ -277,12 +276,8 @@ internal class RagKnowledgeStoreManager(
     when (sqliteVault?.saveConceptGraphIfAvailable(graph) ?: VaultPersistResult.SQLITE_UNAVAILABLE) {
       VaultPersistResult.PERSISTED -> Unit
       VaultPersistResult.ENCRYPTION_FAILED -> safeRepoLogW(TAG, "Refused concept graph persistence: encryption unavailable")
-      VaultPersistResult.SQLITE_UNAVAILABLE -> jvmConceptGraph = graph
+      VaultPersistResult.SQLITE_UNAVAILABLE -> Unit
     }
-  }
-
-  fun loadConceptGraph(): StudyConceptGraph = synchronized(repoLock) {
-    sqliteVault?.loadConceptGraphOrNull() ?: jvmConceptGraph
   }
 
   fun loadStore(): RagKnowledgeStore = synchronized(repoLock) { loadStoreLocked() }

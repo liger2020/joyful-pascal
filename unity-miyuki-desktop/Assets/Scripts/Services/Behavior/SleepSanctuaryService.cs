@@ -278,11 +278,6 @@ namespace JoyfulPascal.Desktop.Behavior
             UpdatePreferences(p => p.timerMinutes = minutes);
         }
 
-        public void SetFadeOutMinutes(int minutes)
-        {
-            UpdatePreferences(p => p.fadeOutMinutes = minutes);
-        }
-
         public void SetAllowMicPacedBreathing(bool enabled)
         {
             UpdatePreferences(p =>
@@ -319,15 +314,6 @@ namespace JoyfulPascal.Desktop.Behavior
         public void SetAllowAmbientHearthDim(bool enabled)
         {
             UpdatePreferences(p => p.allowAmbientHearthDim = enabled);
-        }
-
-        public void SetAudioMixLevels(float lullabyWarmth01, float pinkSleepBed01)
-        {
-            UpdatePreferences(p =>
-            {
-                p.lullabyWarmthLevel01 = lullabyWarmth01;
-                p.pinkSleepBedLevel01 = pinkSleepBed01;
-            });
         }
 
         /// <summary>

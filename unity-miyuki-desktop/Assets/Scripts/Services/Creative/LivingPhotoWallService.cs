@@ -131,14 +131,6 @@ namespace JoyfulPascal.Desktop.Creative
             return FindMemoryBlockById(pendingId);
         }
 
-        public PhotoDiaryEntrySummaryDto GetFramedPhotoSummary()
-        {
-            string entryId;
-            lock (_gate) entryId = _state?.framedPhotoEntryId ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(entryId)) return null;
-            return FindPhotoEntryById(entryId);
-        }
-
         public bool IsKeepsakeUnlocked(string slotId)
         {
             string canonical = DeskSlotHelper.ToKeepsakeId(DeskSlotHelper.ParseKeepsake(slotId));
@@ -552,16 +544,6 @@ namespace JoyfulPascal.Desktop.Creative
                     _bridge.SetDeskWallArtMemoryPlaceholder("Framed Memory", "relaxed", s.framedPhotoEntryId);
                 }
             }
-        }
-
-        public bool TryHandleDeskMemorySlotClick(Ray ray)
-        {
-            if (_disposed || _bridge == null) return false;
-            if (!_bridge.TryRaycastDeskMemorySlot(ray, out DeskMemorySlotKind kind, out Vector3 hitPt))
-            {
-                return false;
-            }
-            return _bridge.InteractWithDeskMemorySlot(kind, hitPt);
         }
 
         /// <summary>

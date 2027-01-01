@@ -24,7 +24,6 @@ namespace JoyfulPascal.Desktop.UI
         public readonly Dictionary<VramProfileKind, Button> VramProfileButtons = new Dictionary<VramProfileKind, Button>();
         public Toggle VramPrefixCacheToggle;
         public Button VramUnloadBrainButton;
-        public TextMeshProUGUI VramUnloadBrainLabel;
 
         // MCP Consent Card: Taint Firewall & Dry-Run Diff Preview
         public GameObject McpConsentTaintBannerRoot;
@@ -114,7 +113,7 @@ namespace JoyfulPascal.Desktop.UI
                 74f,
                 20f,
                 true,
-                out u14.VramUnloadBrainLabel);
+                out _);
 
             u14.VramProfileSummaryText = DesktopUiTheme.CreateText(
                 "VramProfileSummary",

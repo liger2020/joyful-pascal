@@ -20,7 +20,6 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI VaultCapacityText;
         public TextMeshProUGUI VectorBackendBadgeText;
         public Button OcrImportButton;
-        public TextMeshProUGUI OcrImportLabel;
         public Button RefreshEmbeddingsButton;
         public TextMeshProUGUI OcrStatusText;
         public RectTransform ConceptListContent;
@@ -100,7 +99,7 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform ocrRow = DesktopUiTheme.CreateRow("VaultOcrActionRow", col, 5f, 26f);
             sv.OcrImportButton = DesktopUiTheme.CreateButton(
                 "OcrImportBtn", ocrRow, theme, "+ OCR PDF / Diagram",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.4f, null, 25f, pill: true, out sv.OcrImportLabel);
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.4f, null, 25f, pill: true, out _);
             sv.OcrImportButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1.4f;
 
             sv.RefreshEmbeddingsButton = DesktopUiTheme.CreateButton(

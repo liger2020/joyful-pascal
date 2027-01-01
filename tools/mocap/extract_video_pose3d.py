@@ -368,25 +368,6 @@ class DualPersonTracker:
         return bb_a, st_a, bb_b, st_b
 
 
-def select_primary_bbox(
-    bboxes,
-    prev_bbox: Optional[Tuple[float, float, float, float]],
-    frame_w: int,
-    frame_h: int,
-) -> Optional[Tuple[int, Tuple[float, float, float, float]]]:
-    """Stateless compatibility helper delegating single-step selection."""
-    tracker = PrimaryPersonTracker(frame_w=frame_w, frame_h=frame_h)
-    tracker.track_bbox = prev_bbox
-    bb, status = tracker.update(bboxes)
-    if bb is None or status == "lost_stale":
-        return None
-    for i, raw in enumerate(bboxes or []):
-        cand = (float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3]))
-        if cand == bb:
-            return i, bb
-    return 0, bb
-
-
 class ShotCutDetector:
     """
     Lightweight streaming shot-cut / scene-cut detector for K-pop choreography MVs.

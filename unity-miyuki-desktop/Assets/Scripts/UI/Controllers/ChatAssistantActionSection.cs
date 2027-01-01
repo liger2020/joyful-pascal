@@ -49,11 +49,6 @@ namespace JoyfulPascal.Desktop.UI
         public Button DismissButton => _dismissButton;
         public int VisibleMessageLimit => _visibleMessageLimit;
 
-        public void ResetPagination()
-        {
-            _visibleMessageLimit = DefaultVisibleMessages;
-        }
-
         public void RenderArchiveHeaderIfNeeded(Transform parent, int shownCount, int totalCount, Action onLoadOlder)
         {
             if (_ctx == null || _ctx.IsShutdown || _ctx.Theme == null || parent == null) return;

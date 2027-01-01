@@ -180,20 +180,6 @@ namespace JoyfulPascal.Miyuki.Core
                 }
             }
         }
-
-        public void CopyArkit52WeightsTo(Dictionary<string, float> target)
-        {
-            if (target == null) return;
-            target.Clear();
-            if (Arkit52Weights == null || Arkit52Weights.Count == 0) return;
-            foreach (var kvp in Arkit52Weights)
-            {
-                if (!string.IsNullOrEmpty(kvp.Key) && !float.IsNaN(kvp.Value) && !float.IsInfinity(kvp.Value))
-                {
-                    target[kvp.Key] = Mathf.Clamp01(kvp.Value);
-                }
-            }
-        }
     }
 
     public interface ILivePoseOverrideProvider

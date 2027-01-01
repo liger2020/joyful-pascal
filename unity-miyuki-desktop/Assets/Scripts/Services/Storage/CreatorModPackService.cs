@@ -26,7 +26,6 @@ namespace JoyfulPascal.Desktop.Storage
         public const long MaxDecompressedBytes = 150L * 1024L * 1024L;
         public const int MaxEntries = 256;
         public const int MaxManifestBytes = 2 * 1024 * 1024;
-        public const int MaxInstalledPacks = 32;
 
         public static readonly Regex ValidPackIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
 

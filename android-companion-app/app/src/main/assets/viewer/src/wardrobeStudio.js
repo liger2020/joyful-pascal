@@ -1443,7 +1443,6 @@ function attachStageCollidersToCurrentVrm() {
  */
 export function setDeskChairCollidersEnabled(enabled) {
   _deskChairCollidersEnabled = Boolean(enabled);
-  viewerState.wardrobeDeskChairCollidersEnabled = _deskChairCollidersEnabled;
   stepWardrobeStudioColliders(true);
   return _deskChairCollidersEnabled;
 }
@@ -1530,7 +1529,6 @@ export function registerWardrobeStudioHooks() {
     refreshModularLayerVisibility();
     stepWardrobeStudioColliders(true);
   };
-  viewerState.onWardrobeThermalRefreshFn = applyWardrobeStudioThermalProfile;
 }
 
 /**

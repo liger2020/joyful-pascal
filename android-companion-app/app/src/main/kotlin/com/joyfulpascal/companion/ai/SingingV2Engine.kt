@@ -204,25 +204,6 @@ object SingingVoiceProfileGuard {
     return if (AUTHORIZED_PROFILES.contains(clean)) clean else PROFILE_MIYUKI_SOPRANO
   }
 
-  fun validateLoopbackEndpointUrl(url: String?): VoiceCloningCheckResult {
-    if (url.isNullOrBlank()) return VoiceCloningCheckResult(true, "")
-    val sanitized = SingingV2Solver.sanitizeLoopbackUrl(url)
-    if (sanitized.isEmpty()) {
-      return VoiceCloningCheckResult(
-        false,
-        "Loopback URL rejected: only plain http://127.0.0.1, localhost, or [::1] without query/fragment/credentials is allowed."
-      )
-    }
-    val lower = sanitized.lowercase(Locale.US)
-    if (FORBIDDEN_KEY_FRAGMENTS.any { lower.contains(it) }) {
-      return VoiceCloningCheckResult(false, "Voice-cloning token rejected in loopback endpoint path.")
-    }
-    if (FORBIDDEN_AUDIO_EXTS.any { lower.contains(it) }) {
-      return VoiceCloningCheckResult(false, "Audio file extension rejected in loopback endpoint path.")
-    }
-    return VoiceCloningCheckResult(true, "")
-  }
-
   fun validateSynthesisRequest(
     voiceProfileId: String?,
     referenceAudioPath: String? = null,

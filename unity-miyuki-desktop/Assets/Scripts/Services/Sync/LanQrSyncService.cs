@@ -55,14 +55,12 @@ namespace JoyfulPascal.Desktop.Sync
         private readonly object _storageSyncLock = new object();
         private readonly ConcurrentQueue<Action> _mainThreadQueue = new ConcurrentQueue<Action>();
 
-        private CompanionContext _context;
         private CompanionEventBus _eventBus;
         private ISystemClock _clock;
         private ICompanionStorage _storage;
 
         private TcpListener _listener;
         private CancellationTokenSource _acceptCts;
-        private Task _acceptTask;
         private LanSyncSession _activeSession;
         private Texture2D _qrTexture;
 
@@ -104,7 +102,7 @@ namespace JoyfulPascal.Desktop.Sync
 
         public void Initialize(CompanionContext context)
         {
-            _context = context ?? throw new ArgumentNullException(nameof(context));
+            if (context == null) throw new ArgumentNullException(nameof(context));
             _eventBus = context.EventBus;
             _clock = context.Clock ?? new SystemClock();
             context.TryGetService(out _storage);
@@ -198,7 +196,7 @@ namespace JoyfulPascal.Desktop.Sync
                 _statusText = $"Listening on {host}:{port} • Encrypted LAN Sync";
             }
 
-            _acceptTask = Task.Run(() => AcceptLoopAsync(listener, session, cts.Token));
+            _ = Task.Run(() => AcceptLoopAsync(listener, session, cts.Token));
             PublishStateChanged();
             return session;
         }

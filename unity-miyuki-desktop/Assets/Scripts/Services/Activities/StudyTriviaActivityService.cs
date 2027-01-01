@@ -177,8 +177,6 @@ namespace JoyfulPascal.Desktop.Activities
         private bool? _lastAnswerCorrect;
         private bool _disposed;
 
-        public event Action<TriviaAnswerResult> OnQuestionAnswered;
-        public event Action<TriviaAnswerResult> OnBlitzCompleted;
         public event Action OnStateChanged;
 
         public bool IsActive => _isActive;
@@ -394,8 +392,6 @@ namespace JoyfulPascal.Desktop.Activities
                 complete,
                 xpAwarded);
 
-            OnQuestionAnswered?.Invoke(result);
-            if (complete) OnBlitzCompleted?.Invoke(result);
             OnStateChanged?.Invoke();
             return result;
         }
@@ -427,7 +423,6 @@ namespace JoyfulPascal.Desktop.Activities
                     _maxStreak,
                     isBlitzComplete: true,
                     xpAwarded);
-                OnBlitzCompleted?.Invoke(timeoutResult);
                 OnStateChanged?.Invoke();
             }
         }

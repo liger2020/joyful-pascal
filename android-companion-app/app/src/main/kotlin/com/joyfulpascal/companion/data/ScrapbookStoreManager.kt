@@ -57,8 +57,4 @@ internal class ScrapbookStoreManager(
     prefs.edit { putString(KEY_SCRAPBOOK_STATE_ENCRYPTED, encrypted) }
     return safe
   }
-
-  internal fun writePreEncryptedLocked(encrypted: String) {
-    prefs.edit { putString(KEY_SCRAPBOOK_STATE_ENCRYPTED, encrypted) }
-  }
 }

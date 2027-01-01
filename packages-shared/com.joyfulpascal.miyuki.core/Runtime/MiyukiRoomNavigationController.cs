@@ -108,7 +108,6 @@ namespace JoyfulPascal.Miyuki.Core
         private TactileFacialOverlay _currentFacialOverlay;
 
         public event Action<RoomAnchorKind> OnAnchorArrived;
-        public event Action<RoomAnchorKind, RoomNavigationState> OnNavigationStateChanged;
 
         public RoomAnchorKind CurrentAnchor => _currentAnchor;
         public RoomAnchorKind TargetAnchor => _targetAnchor;
@@ -144,20 +143,6 @@ namespace JoyfulPascal.Miyuki.Core
             bool loop = true)
         {
             return _motionMatcher.IngestVrmaLocomotionClip(clip, tag, nominalSpeedMps, nominalYawRateDegPerSec, loop);
-        }
-
-        public static RoomAnchorKind ParseAnchorKind(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return RoomAnchorKind.Desk;
-            string n = raw.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
-            return n switch
-            {
-                "sofa" or "lounge" or "couch" => RoomAnchorKind.Sofa,
-                "window" or "vista" => RoomAnchorKind.Window,
-                "balcony" or "rail" => RoomAnchorKind.Balcony,
-                "closeup" or "close" or "portrait" => RoomAnchorKind.CloseUp,
-                _ => RoomAnchorKind.Desk
-            };
         }
 
         public static string ToDisplayName(RoomAnchorKind anchor) => anchor switch
@@ -996,7 +981,6 @@ namespace JoyfulPascal.Miyuki.Core
             if (_state == next) return;
             _state = next;
             _stateElapsed = 0f;
-            OnNavigationStateChanged?.Invoke(_targetAnchor, _state);
         }
     }
 }

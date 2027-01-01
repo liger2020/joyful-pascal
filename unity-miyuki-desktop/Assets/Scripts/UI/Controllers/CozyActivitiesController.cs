@@ -30,7 +30,6 @@ namespace JoyfulPascal.Desktop.UI
         private static readonly string[] BrushSizeLabels = { "Pen: S", "Pen: M", "Pen: L" };
 
         private DesktopUiControllerContext _ctx;
-        private DesktopWorkspaceMode _activeMode = DesktopWorkspaceMode.Assistant;
         private bool _isDrawerOpen;
         private int _activeTab = TabRps;
         private float _selectedRhythmDurationSec = MiyukiRhythmCheerController.DefaultSessionDurationSeconds;
@@ -242,7 +241,6 @@ namespace JoyfulPascal.Desktop.UI
 
         public void SyncStateTick(DesktopWorkspaceMode activeMode)
         {
-            _activeMode = activeMode;
             CozyActivitiesView cv = _ctx?.View?.CozyActivitiesView;
             if (cv == null) return;
 

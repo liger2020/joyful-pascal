@@ -1245,22 +1245,6 @@ internal class CreatorPackStoreManager(
     return out.toByteArray()
   }
 
-  private fun writeBytesAtomically(destFile: File, bytes: ByteArray) {
-    destFile.parentFile?.mkdirs()
-    val tmp = File(destFile.parentFile, "${destFile.name}.tmp.${UUID.randomUUID().toString().take(6)}")
-    try {
-      FileOutputStream(tmp).use { fos ->
-        fos.write(bytes)
-        fos.flush()
-      }
-      moveFileAtomically(tmp, destFile)
-    } finally {
-      if (tmp.exists()) {
-        runCatching { tmp.delete() }
-      }
-    }
-  }
-
   private fun moveFileAtomically(tmpFile: File, destFile: File) {
     runCatching {
       Files.move(

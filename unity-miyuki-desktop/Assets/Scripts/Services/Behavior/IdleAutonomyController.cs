@@ -105,11 +105,6 @@ namespace JoyfulPascal.Desktop.Behavior
             ? _bondService.CurrentRoutineSlot
             : CircadianRoutineSchedule.ResolveSlot(_clock != null ? _clock.LocalNow : DateTime.Now);
 
-        public void BindBondAndRoutineService(CompanionBondAndRoutineService bondService)
-        {
-            _bondService = bondService;
-        }
-
         public IdleAutonomyController(
             Func<string> emotionReader = null,
             Action<float> blinkWriter = null,

@@ -111,7 +111,6 @@ namespace JoyfulPascal.Desktop.Activities
         private string _lastReactionJp = string.Empty;
 
         public event Action<RpsRoundResult> OnRoundResolved;
-        public event Action<RpsRoundResult> OnMatchCompleted;
         public event Action OnStateChanged;
 
         public RpsActivityPhase Phase => _phase;
@@ -372,7 +371,6 @@ namespace JoyfulPascal.Desktop.Activities
                 jpLine);
 
             OnRoundResolved?.Invoke(result);
-            if (matchDone) OnMatchCompleted?.Invoke(result);
             OnStateChanged?.Invoke();
             return result;
         }
@@ -405,7 +403,6 @@ namespace JoyfulPascal.Desktop.Activities
                 _statusLine,
                 _lastReactionJp);
 
-            OnMatchCompleted?.Invoke(summary);
             OnStateChanged?.Invoke();
         }
 

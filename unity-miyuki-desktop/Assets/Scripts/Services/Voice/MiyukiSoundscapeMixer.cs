@@ -249,7 +249,6 @@ namespace JoyfulPascal.Desktop.Voice
         private AudioClip _sleepPinkBedClip;
         private AudioLowPassFilter _musicLowPassFilter;
 
-        private CompanionContext _context;
         private CompanionEventBus _eventBus;
         private DesktopVoiceManager _voiceManager;
         private GameObject _audioHostGo;
@@ -365,7 +364,7 @@ namespace JoyfulPascal.Desktop.Voice
 
         public void Initialize(CompanionContext context)
         {
-            _context = context ?? throw new ArgumentNullException(nameof(context));
+            if (context == null) throw new ArgumentNullException(nameof(context));
             _eventBus = context.EventBus;
             context.TryGetService(out _voiceManager);
 
@@ -530,13 +529,6 @@ namespace JoyfulPascal.Desktop.Voice
             settings.ambientSnowVolume = _ambientVolumes[(int)AmbientLayerKind.SnowWind];
             settings.ambientChimesVolume = _ambientVolumes[(int)AmbientLayerKind.WindChimes];
             settings.ambientNightVolume = _ambientVolumes[(int)AmbientLayerKind.NightAmbience];
-        }
-
-        public void SetLocalPlaylistFolder(string folderPath)
-        {
-            if (string.IsNullOrWhiteSpace(folderPath)) return;
-            _playlistFolderPath = folderPath.Trim();
-            RefreshLocalTracks();
         }
 
         public int RefreshLocalTracks()

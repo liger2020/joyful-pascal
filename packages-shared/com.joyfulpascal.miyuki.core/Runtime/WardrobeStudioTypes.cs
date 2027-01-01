@@ -91,16 +91,6 @@ namespace JoyfulPascal.Miyuki.Core
         public static FabricStudioProfile CreateDefault() => WardrobeStudioCatalog.CreatePresetProfile(FabricPresetId.HonorAcademy);
     }
 
-    [Serializable]
-    public sealed class ModularLayerBinding
-    {
-        public WardrobeLayerSlot slot;
-        public BuiltInAccessoryId builtInId;
-        public string customGlbPath = string.Empty;
-        public string displayName = string.Empty;
-        public bool visible = true;
-    }
-
     public readonly struct BuiltInAccessorySpec
     {
         public readonly BuiltInAccessoryId Id;
@@ -269,16 +259,6 @@ namespace JoyfulPascal.Miyuki.Core
             new BuiltInAccessorySpec(BuiltInAccessoryId.SilkScarf, WardrobeLayerSlot.Neckwear, "SilkScarf", "Silk Scarf", HumanBodyBones.Neck, hideInAsmr: true),
             new BuiltInAccessorySpec(BuiltInAccessoryId.CrystalChoker, WardrobeLayerSlot.Neckwear, "CrystalChoker", "Crystal Choker", HumanBodyBones.Neck, hideInAsmr: false),
             new BuiltInAccessorySpec(BuiltInAccessoryId.FrostCapelet, WardrobeLayerSlot.Shoulders, "FrostCapelet", "Frost Capelet", HumanBodyBones.UpperChest, hideInAsmr: true)
-        };
-
-        public static readonly string[] CanonicalPresetIds =
-        {
-            "HonorAcademy",
-            "MidnightVelvet",
-            "SakuraSilk",
-            "SnowflakeSatin",
-            "CozyKnitWarm",
-            "CyberNeon"
         };
 
         public static readonly string[] CanonicalWeaveModes =

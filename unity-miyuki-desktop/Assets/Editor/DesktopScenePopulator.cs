@@ -39,7 +39,6 @@ namespace JoyfulPascal.Desktop.Editor
 
         private const string GeneratedRoot = "Assets/Models/Generated";
         private const string AnimationsDir = GeneratedRoot + "/Animations";
-        private const string RoomMaterialsDir = GeneratedRoot + "/RoomMaterials";
         private const string CozyDeskMaterialsDir = GeneratedRoot + "/CozyDeskMaterials";
         private const string BackdropMaterialsDir = GeneratedRoot + "/BackdropMaterials";
         private const string SoftBokehTexPath = GeneratedRoot + "/SoftBokeh.png";
@@ -142,7 +141,7 @@ namespace JoyfulPascal.Desktop.Editor
 
         private static void EnsureDirectories()
         {
-            string[] dirs = { "Assets/Scenes", GeneratedRoot, AnimationsDir, RoomMaterialsDir, CozyDeskMaterialsDir, BackdropMaterialsDir };
+            string[] dirs = { "Assets/Scenes", GeneratedRoot, AnimationsDir, CozyDeskMaterialsDir, BackdropMaterialsDir };
             for (int i = 0; i < dirs.Length; i++)
             {
                 if (!Directory.Exists(dirs[i]))
@@ -1762,120 +1761,6 @@ namespace JoyfulPascal.Desktop.Editor
             return FindDescendantRecursive(root, vrmBoneName);
         }
 
-        private static void EnhanceRoomMaterials(GameObject roomRoot)
-        {
-            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            if (urpLit == null) return;
-
-            MeshRenderer[] renderers = roomRoot.GetComponentsInChildren<MeshRenderer>(true);
-            foreach (MeshRenderer mr in renderers)
-            {
-                Material[] srcMats = mr.sharedMaterials;
-                if (srcMats == null || srcMats.Length == 0) continue;
-
-                bool changed = false;
-                var dstMats = new Material[srcMats.Length];
-                for (int i = 0; i < srcMats.Length; i++)
-                {
-                    Material src = srcMats[i];
-                    if (src == null) continue;
-
-                    string matName = !string.IsNullOrEmpty(src.name) ? src.name : $"RoomMat_{mr.name}_{i}";
-                    string matAssetPath = $"{RoomMaterialsDir}/{SanitizeFileName(matName)}.mat";
-                    Material cloned = CreateOrReplaceMaterial(matAssetPath, urpLit);
-                    cloned.name = matName;
-
-                    Texture mainTex = src.HasProperty("_BaseMap") ? src.GetTexture("_BaseMap") : src.mainTexture;
-                    Vector2 texScale = mainTex != null
-                        ? (src.HasProperty("_BaseMap") ? src.GetTextureScale("_BaseMap") : src.mainTextureScale)
-                        : Vector2.one;
-                    Vector2 texOffset = mainTex != null
-                        ? (src.HasProperty("_BaseMap") ? src.GetTextureOffset("_BaseMap") : src.mainTextureOffset)
-                        : Vector2.zero;
-
-                    Color baseCol = src.HasProperty("_BaseColor")
-                        ? src.GetColor("_BaseColor")
-                        : (src.HasProperty("_Color") ? src.GetColor("_Color") : Color.gray);
-
-                    float metallic = 0.0f;
-                    float smoothness = 0.25f;
-                    bool isTransparent = baseCol.a < 0.99f || matName.IndexOf("Glass", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                    if (matName.IndexOf("Brass", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        matName.IndexOf("Gold", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        metallic = 0.82f;
-                        smoothness = 0.72f;
-                    }
-                    else if (matName.IndexOf("Glass", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        smoothness = 0.90f;
-                        baseCol = new Color(0.55f, 0.80f, 1.0f, 0.22f);
-                    }
-                    else if (matName.IndexOf("Floor", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                             matName.IndexOf("Desk", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        smoothness = 0.42f;
-                    }
-                    else if (matName.IndexOf("Porcelain", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        smoothness = 0.82f;
-                    }
-
-                    ConfigureRoomLitMaterial(cloned, baseCol, smoothness, metallic, isTransparent);
-
-                    if (mainTex != null)
-                    {
-                        if (cloned.HasProperty("_BaseMap"))
-                        {
-                            cloned.SetTexture("_BaseMap", mainTex);
-                            cloned.SetTextureScale("_BaseMap", texScale);
-                            cloned.SetTextureOffset("_BaseMap", texOffset);
-                        }
-                        cloned.mainTexture = mainTex;
-                        cloned.mainTextureScale = texScale;
-                        cloned.mainTextureOffset = texOffset;
-                    }
-
-                    Texture emTex = src.HasProperty("_EmissionMap") ? src.GetTexture("_EmissionMap") : null;
-                    bool hasEmissiveProp = src.HasProperty("_EmissionColor") && src.GetColor("_EmissionColor").maxColorComponent > 0.02f;
-                    bool isCad = matName.IndexOf("Cad", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                 matName.IndexOf("Cyan", StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool isLampGlow = matName.IndexOf("Lamp_Glow", StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool isWindowSky = matName.IndexOf("Window_Sky", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                    if (emTex != null || hasEmissiveProp || isCad || isLampGlow || isWindowSky)
-                    {
-                        cloned.EnableKeyword("_EMISSION");
-                        if (emTex != null && cloned.HasProperty("_EmissionMap"))
-                        {
-                            cloned.SetTexture("_EmissionMap", emTex);
-                            cloned.SetTextureScale("_EmissionMap", texScale);
-                            cloned.SetTextureOffset("_EmissionMap", texOffset);
-                        }
-                        if (cloned.HasProperty("_EmissionColor"))
-                        {
-                            Color emCol = hasEmissiveProp
-                                ? src.GetColor("_EmissionColor")
-                                : (isCad ? new Color(0.28f, 0.92f, 0.88f, 1f)
-                                    : (isLampGlow ? new Color(1.0f, 0.82f, 0.50f, 1f) : new Color(0.68f, 0.72f, 0.88f, 1f)));
-                            cloned.SetColor("_EmissionColor", emCol);
-                        }
-                    }
-
-                    EditorUtility.SetDirty(cloned);
-                    dstMats[i] = cloned;
-                    changed = true;
-                }
-
-                if (changed)
-                {
-                    mr.sharedMaterials = dstMats;
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(mr);
-                }
-            }
-        }
-
         private static GameObject BuildStudioLightingRig()
         {
             var rigRoot = new GameObject("MiyukiStudioRig");
@@ -2959,35 +2844,6 @@ namespace JoyfulPascal.Desktop.Editor
                 AssetDatabase.DeleteAsset(assetPath);
             }
             AssetDatabase.CreateAsset(asset, assetPath);
-        }
-
-        private static void ConfigureRoomLitMaterial(Material mat, Color baseColor, float smoothness, float metallic, bool transparent)
-        {
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
-            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
-            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
-            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
-            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
-
-            mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            if (transparent)
-            {
-                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
-                if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
-                if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-                if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-                if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
-                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-                mat.renderQueue = (int)RenderQueue.Transparent;
-                mat.SetOverrideTag("RenderType", "Transparent");
-            }
-            else
-            {
-                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f);
-                if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 1f);
-                mat.renderQueue = (int)RenderQueue.Geometry;
-                mat.SetOverrideTag("RenderType", "Opaque");
-            }
         }
 
         private static string SanitizeFileName(string name)

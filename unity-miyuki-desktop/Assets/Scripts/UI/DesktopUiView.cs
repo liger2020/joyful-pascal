@@ -56,7 +56,6 @@ namespace JoyfulPascal.Desktop.UI
 
         // On-Click Clipboard Sub-Menu (#4)
         public GameObject ClipboardMenuRoot;
-        public RectTransform ClipboardMenuRect;
         public Button ClipSummarizeButton;
         public Button ClipExplainButton;
         public Button ClipProofreadButton;
@@ -201,7 +200,6 @@ namespace JoyfulPascal.Desktop.UI
         public readonly Dictionary<DesktopCornerAnchor, Button> SnapAnchorButtons = new Dictionary<DesktopCornerAnchor, Button>();
         public Button CycleMonitorButton;
         public Toggle ClickThroughLockToggle;
-        public TextMeshProUGUI HotkeyDisplayText;
         public Toggle StartupToggle;
         public Button OpenSetupWizardDesktopButton;
         public TextMeshProUGUI SettingsFeedbackText;
@@ -295,7 +293,6 @@ namespace JoyfulPascal.Desktop.UI
 
         // Schedule & To-Do Modal
         public GameObject ScheduleModalRoot;
-        public RectTransform ScheduleModalRect;
         public Button ScheduleMcpButton;
         public Button ScheduleCloseButton;
         public TextMeshProUGUI ScheduleFocusStatsText;
@@ -305,7 +302,6 @@ namespace JoyfulPascal.Desktop.UI
         public Button SchedulePrevMonthButton;
         public TextMeshProUGUI ScheduleMonthTitleText;
         public Button ScheduleNextMonthButton;
-        public RectTransform ScheduleCalendarGridRoot;
         public readonly List<Button> ScheduleDayButtons = new List<Button>(42);
         public readonly List<TextMeshProUGUI> ScheduleDayLabels = new List<TextMeshProUGUI>(42);
         public readonly List<Image> ScheduleDayBgs = new List<Image>(42);
@@ -316,7 +312,6 @@ namespace JoyfulPascal.Desktop.UI
 
         // Environment Customizer Modal
         public GameObject EnvironmentModalRoot;
-        public RectTransform EnvironmentModalRect;
         public Button EnvCloseButton;
         public readonly Dictionary<string, Button> EnvWorkPeriodButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Button> EnvWeatherButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
@@ -371,7 +366,6 @@ namespace JoyfulPascal.Desktop.UI
         public Button DanceMvCamButton;
         public TextMeshProUGUI DanceMvCamLabel;
         public Button DanceExitButton;
-        public TextMeshProUGUI DanceStatusLabel;
 
         // Hybrid Wardrobe & External .vrm Closet Modal (Phase 12)
         public GameObject WardrobeModalRoot;
@@ -393,7 +387,6 @@ namespace JoyfulPascal.Desktop.UI
         // Frameless Hybrid Story Cinema Lower-Third Bar
         public GameObject StoryBarRoot;
         public RectTransform StoryBarRect;
-        public CanvasGroup StoryBarGroup;
         public TextMeshProUGUI StoryEpisodeTitleText;
         public Button StoryCloseButton;
         public TextMeshProUGUI StoryEnglishText;
@@ -420,7 +413,6 @@ namespace JoyfulPascal.Desktop.UI
         public Button WizardCheckWhisperButton;
         public Toggle WizardPushToTalkToggle;
         public Toggle WizardQuietReactionsToggle;
-        public TextMeshProUGUI WizardTipsText;
 
         // Round 2.4-A Memory Mind Map Drawer (ActiveDrawer.MemoryMindMap = 10)
         public GameObject MemoryMindMapModalRoot;
@@ -467,7 +459,6 @@ namespace JoyfulPascal.Desktop.UI
         public Button LanSyncCloseButton;
         public TextMeshProUGUI LanSyncStatusText;
         public TextMeshProUGUI LanSyncExpiryText;
-        public GameObject LanSyncQrCardRoot;
         public RawImage LanSyncQrRawImage;
         public TMP_InputField LanSyncUriInput;
         public Button LanSyncCopyUriButton;

@@ -12,7 +12,6 @@ import argparse
 import copy
 import io
 import json
-import os
 import struct
 import sys
 from pathlib import Path

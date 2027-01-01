@@ -42,13 +42,6 @@ namespace JoyfulPascal.Desktop.Avatar
             relay.Bind(controller, eventBus);
         }
 
-        public static void UnbindEventBus(this MiyukiActivityController controller)
-        {
-            if (controller == null) return;
-            var relay = controller.GetComponent<DesktopActivityEventBusRelay>();
-            relay?.Unbind();
-        }
-
         public static void BindEventBus(this MiyukiWardrobeController controller, CompanionEventBus eventBus)
         {
             if (controller == null) return;

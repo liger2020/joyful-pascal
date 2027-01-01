@@ -97,7 +97,6 @@ object MiyukiBridgeScriptBuilder {
   val VALID_TOUCH_ZONES = setOf("headpat", "cheekLeft", "cheekRight", "noseBoop", "handLeft", "handRight", "hairRibbon", "bodyTap")
   val VALID_TOY_KINDS = setOf("none", "firefly", "paperPlane", "floatingPen")
   val VALID_PROP_KINDS = setOf("none", "teacup", "snack", "plushie", "notebook", "umbrella")
-  val VALID_DESK_MEMORY_SLOTS = setOf("WallArtFrame", "DeskKeepsake")
   const val MAX_WALL_ART_DATA_URL_CHARS = 140_000
   const val MAX_SPEECH_ARTICULATION_JSON_CHARS = 1024
   private val SPEECH_KEY_TO_COMPACT = mapOf(
@@ -129,7 +128,6 @@ object MiyukiBridgeScriptBuilder {
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
   const val CUSTOM_SPLAT_URL_PREFIX = "https://appassets.androidplatform.net/custom-splats/"
   const val CUSTOM_ACCESSORY_URL_PREFIX = "https://appassets.androidplatform.net/custom-accessories/"
-  val VALID_WARDROBE_SLOTS = setOf("Eyewear", "Headwear", "Neckwear", "Shoulders")
   val VALID_BUILT_IN_ACCESSORIES = setOf(
     "None", "ScholarGlasses", "StarlightVisor", "VelvetRibbonBow",
     "WinterBeret", "SilkScarf", "CrystalChoker", "FrostCapelet"
@@ -1282,9 +1280,6 @@ class VrmViewportController {
 
   val activeBackendKind: MiyukiViewportKind
     get() = synchronized(lock) { activeBackend?.kind ?: MiyukiViewportKind.THREE_JS_WEBVIEW }
-
-  val isUnityCompiledIn: Boolean
-    get() = UnityViewportBackendFactory.IS_UNITY_COMPILED_IN
 
   fun setBackend(backend: MiyukiViewportBackend?) {
     val tierToReplay = synchronized(lock) {

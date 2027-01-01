@@ -474,24 +474,6 @@ namespace JoyfulPascal.Desktop.Creative
             return true;
         }
 
-        public bool PreviousLine()
-        {
-            lock (_gate)
-            {
-                BilingualTheaterScenario scen = _activeScenario ?? BilingualTheaterCatalog.Scenarios[0];
-                if (scen.Lines.Length == 0) return false;
-                _lineIndex = (_lineIndex - 1 + scen.Lines.Length) % scen.Lines.Length;
-                _phase = BilingualTheaterSessionPhase.Idle;
-                _peakPlaybackBleedRms01 = 0f;
-                _lastScore = null;
-                _improvFollowUpLine = string.Empty;
-                _statusMessage = $"Turn {_lineIndex + 1}/{scen.Lines.Length}: {scen.Lines[_lineIndex].Romaji}";
-            }
-            PushHoloChalkIfAllowed();
-            PublishStateChanged();
-            return true;
-        }
-
         public FsrsCardStateDto ExportCurrentPhraseToFsrs(FsrsRating initialRating = FsrsRating.Hard)
         {
             BilingualTheaterLine line = CurrentLine;

@@ -264,17 +264,6 @@ def _probe_codec_runtime(
                 pass
 
 
-def _probe_nvenc_runtime(width: int, height: int, fps_frac: Fraction) -> bool:
-    """Backward-compatible wrapper probing h264_nvenc."""
-    ok = _probe_codec_runtime("h264_nvenc", width=width, height=height, fps_frac=fps_frac, hdr10=False)
-    if not ok:
-        print(
-            "[encode_mv_mp4] h264_nvenc runtime probe failed; falling back to libx264.",
-            file=sys.stderr,
-        )
-    return ok
-
-
 def probe_available_encoders(width: int = 320, height: int = 180, fps: float = 60.0) -> dict:
     fps_frac = Fraction(fps).limit_denominator(1001)
     sdr_ok = [c for c in SDR_PROBE_ORDER if _probe_codec_runtime(c, width=width, height=height, fps_frac=fps_frac, hdr10=False)]

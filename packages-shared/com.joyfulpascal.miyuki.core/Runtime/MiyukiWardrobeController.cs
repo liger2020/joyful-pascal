@@ -70,7 +70,6 @@ namespace JoyfulPascal.Miyuki.Core
         private IMiyukiWardrobeBridgeHost BridgeHost => _bridgeHost ??= bridge as IMiyukiWardrobeBridgeHost;
 
         public event Action<MiyukiOutfitId, bool, bool, bool> OnWardrobeChanged;
-        public event Action OnWardrobeStudioChanged;
         public event Action<MiyukiFoleyKind, float> OnShimmerFoleyRequested;
 
         public MiyukiOutfitId CurrentOutfit => currentOutfit;
@@ -255,7 +254,6 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 TriggerFrostShimmerFx();
             }
-            OnWardrobeStudioChanged?.Invoke();
         }
 
         public void ResetFabricProfile(bool playShimmerFx = false)
@@ -267,7 +265,6 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 TriggerFrostShimmerFx();
             }
-            OnWardrobeStudioChanged?.Invoke();
         }
 
         public bool SetModularAccessory(string slotName, string accessoryId, bool playShimmerFx = false)
@@ -292,7 +289,6 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     TriggerFrostShimmerFx();
                 }
-                OnWardrobeStudioChanged?.Invoke();
             }
             return ok;
         }
@@ -337,7 +333,6 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
                 TriggerFrostShimmerFx();
-                OnWardrobeStudioChanged?.Invoke();
             }
             return res;
         }
@@ -350,7 +345,6 @@ namespace JoyfulPascal.Miyuki.Core
         public void ClearModularAccessory(WardrobeLayerSlot slot)
         {
             _modularLayers.ClearSlot(slot);
-            OnWardrobeStudioChanged?.Invoke();
         }
 
         public void SetDeskChairCollidersEnabled(bool enabled)
@@ -364,7 +358,6 @@ namespace JoyfulPascal.Miyuki.Core
                     _context.PoseCompositor.StepSeatedStageColliders(avatarRoot.transform, _context.PoseHost.IsSeatedMode);
                 }
             }
-            OnWardrobeStudioChanged?.Invoke();
         }
 
         public WardrobeStudioDiagnostics GetWardrobeStudioDiagnostics()

@@ -14,8 +14,6 @@ namespace JoyfulPascal.Desktop.Core
         public const int MeshProtocolVersion = 3;
         public const int ChunkSizeBytes = 256 * 1024;
         public const int MaxBinaryAssetBytes = 64 * 1024 * 1024;
-        public const int MaxSpzDecompressedBytes = 64 * 1024 * 1024;
-        public const int MaxSpzPoints = 250_000;
         public const int MaxPairedPeers = 16;
         public const int MaxWidgetFlashcardPromptChars = 96;
         public const long HandshakeSkewMs = 5L * 60L * 1000L;

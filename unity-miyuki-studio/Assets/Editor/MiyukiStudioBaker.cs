@@ -1,10 +1,8 @@
 #if UNITY_EDITOR
-using System;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 
 namespace JoyfulPascal.Companion.Editor
 {
@@ -15,7 +13,6 @@ namespace JoyfulPascal.Companion.Editor
     /// </summary>
     public static class MiyukiStudioBaker
     {
-        private const string VrmModelAssetPath = "Assets/Models/shiba_miyuki.vrm";
         private const string ExpectedEditorVersion = "6000.6.11f1";
 
         [MenuItem("Miyuki Studio/Validate Project Setup")]

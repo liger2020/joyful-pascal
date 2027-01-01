@@ -629,29 +629,6 @@ namespace JoyfulPascal.Desktop.AI
             return StartEpisode(ResearchWeekChapterIds[idx]);
         }
 
-        public StoryArcProgressDto AdvanceStoryArcDayForSession(string arcId = ResearchWeekArcId, string simulatedDateIso = null)
-        {
-            string targetId = string.IsNullOrWhiteSpace(arcId) ? ResearchWeekArcId : arcId.Trim();
-            StoryArcProgressDto progress = GetArcProgress(targetId);
-            string todayIso = !string.IsNullOrWhiteSpace(simulatedDateIso)
-                ? simulatedDateIso.Trim()
-                : (_clock != null ? _clock.LocalNow : DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-            string currentChap = ResearchWeekChapterIds[Math.Clamp(progress.currentChapterIndex, 0, ResearchWeekChapterIds.Length - 1)];
-            if (!progress.completedChapterIds.Contains(currentChap))
-            {
-                progress.completedChapterIds.Add(currentChap);
-            }
-            if (!string.Equals(progress.lastChapterDateIso, todayIso, StringComparison.Ordinal) ||
-                progress.currentChapterIndex < ResearchWeekChapterIds.Length - 1)
-            {
-                progress.currentChapterIndex = Math.Min(ResearchWeekChapterIds.Length - 1, progress.currentChapterIndex + 1);
-                progress.lastChapterDateIso = todayIso;
-            }
-            SaveSingleArcProgress(progress);
-            return progress;
-        }
-
         public void UnlockArcFlag(string arcId, string flag)
         {
             if (string.IsNullOrWhiteSpace(flag)) return;

@@ -164,13 +164,6 @@ object ChoreographyCoachEngine {
     }
   }
 
-  fun resolveComboMilestoneTier(combo: Int): Int = when {
-    combo >= COMBO_TIER_3_THRESHOLD -> 3
-    combo >= COMBO_TIER_2_THRESHOLD -> 2
-    combo >= COMBO_TIER_1_THRESHOLD -> 1
-    else -> 0
-  }
-
   fun computeSessionAccuracy01(perfect: Int, great: Int, good: Int, miss: Int): Float {
     val total = perfect + great + good + miss
     if (total <= 0) return 0f

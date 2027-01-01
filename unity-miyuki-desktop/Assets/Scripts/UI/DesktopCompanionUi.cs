@@ -214,7 +214,6 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenWatchAlongAndRagModal(int tabIndex = 0) { SetActiveDrawer(ActiveDrawer.WatchAlongAndRag); _watchRagCtrl?.SelectTab(tabIndex); }
         public void OpenCreativeStudioModal(int tabIndex = 0) { SetActiveDrawer(ActiveDrawer.CreativeStudio); _creativeCtrl?.SelectTab(tabIndex); }
         public void OpenCozyPlayDrawer(int tabIndex = 1) => _hudCtrl?.CozyActivities?.OpenDrawer(tabIndex);
-        public void CloseCozyPlayDrawer() => _hudCtrl?.CozyActivities?.CloseDrawer();
         public bool StartRhythmCheer(float durationSec = 60f) => _hudCtrl?.CozyActivities?.StartRhythmCheerOnStage(durationSec) == true;
         public void CloseAllDrawers() { _hudCtrl?.CozyActivities?.CloseDrawer(); SetActiveDrawer(ActiveDrawer.None); }
 
@@ -389,8 +388,6 @@ namespace JoyfulPascal.Desktop.UI
             ctx.OnImportExternalDanceAsync = () => _danceCtrl != null ? _danceCtrl.OnImportExternalDanceClickedAsync() : Task.CompletedTask;
             ctx.OnCycleAvatarRenderStyle = () => _settingsCtrl?.OnCycleAvatarRenderStyleClicked();
             ctx.OnUpdateRenderStyleButtonLabel = () => _settingsCtrl?.UpdateRenderStyleButtonLabel();
-            ctx.OnToggleVoiceLanguage = ToggleVoiceLanguage;
-            ctx.OnCycleVoicePreset = CycleVoicePreset;
             ctx.OnUpdateStudioPillDockHighlights = () => _hudCtrl?.UpdateStudioPillDockHighlights();
             ctx.OnOpenShowdownCoach = () => { SetActiveDrawer(ActiveDrawer.CreativeStudio); _creativeCtrl?.OpenShowdownCoachTab(); };
             return ctx;

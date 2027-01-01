@@ -88,11 +88,9 @@ export async function loadBundledHdriEnvironmentAsync(workPeriod, envPreset) {
   const fileName = selectBundledHdriFile(workPeriod, envPreset);
   const cached = viewerState.hdriEnvCache[fileName];
   if (cached && cached.texture) {
-    viewerState.hdriActiveFile = fileName;
     return cached.texture;
   }
 
-  const token = ++viewerState.hdriLoadToken;
   const gen = getPmremGenerator(renderer);
   if (!gen) return null;
 
@@ -124,9 +122,6 @@ export async function loadBundledHdriEnvironmentAsync(workPeriod, envPreset) {
   try {
     const pmremRT = await loadPromise;
     if (!pmremRT || !pmremRT.texture) return null;
-    if (token === viewerState.hdriLoadToken) {
-      viewerState.hdriActiveFile = fileName;
-    }
     return pmremRT.texture;
   } catch (err) {
     console.warn(`[HDRI] Could not load bundled ${fileName}, keeping procedural PMREM:`, err?.message || err);

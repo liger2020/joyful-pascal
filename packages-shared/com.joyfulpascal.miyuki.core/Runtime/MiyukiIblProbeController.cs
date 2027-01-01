@@ -237,15 +237,6 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        public void RebuildCubemap(WorkPeriod period, string environmentPreset = "Studio Dark")
-        {
-            EnsureProbeAndCubemap();
-            WorkPeriod concrete = ResolveConcretePeriod(period);
-            string normEnv = NormalizeEnvPreset(environmentPreset);
-            IblPalette pal = BuildPalette(concrete, normEnv);
-            RebuildCubemapFromPalette(pal);
-        }
-
         private void RebuildCubemapFromPalette(in IblPalette pal)
         {
             EnsureProbeAndCubemap();

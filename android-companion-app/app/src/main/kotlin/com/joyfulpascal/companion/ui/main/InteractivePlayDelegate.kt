@@ -37,7 +37,6 @@ data class InteractivePlayUiState(
   val lastMirroredGesture: String? = null,
   val isArWalking: Boolean = false,
   val arWalkTargetLabel: String? = null,
-  val lastShakeTimestampMs: Long = 0L,
   val performanceTier: String = "nominal"
 )
 
@@ -181,7 +180,6 @@ class InteractivePlayDelegate(
 
   fun onPhoneShake(event: ShakeEvent) {
     if (!_state.value.motionSensorsEnabled) return
-    _state.update { it.copy(lastShakeTimestampMs = event.timestampMs) }
     viewportController.triggerPhoneShake(event.intensity)
     haptics.play(HapticPulseKind.DOUBLE_CLICK, _state.value.hapticsEnabled)
     onRecordBondInteraction("phone_shake", 4)

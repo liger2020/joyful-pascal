@@ -166,7 +166,6 @@ namespace JoyfulPascal.Miyuki.Core
         private TactileFacialOverlay _currentFacialOverlay;
         private bool _disposed;
 
-        public event Action<RhythmCheerTapResult> OnBeatJudged;
         public event Action<int, int> OnComboMilestoneReached; // (combo, tier 1..3)
         public event Action<RhythmCheerSessionSummary> OnSessionCompleted;
 
@@ -454,7 +453,6 @@ namespace JoyfulPascal.Miyuki.Core
                 Accuracy01,
                 newTier);
 
-            OnBeatJudged?.Invoke(result);
             return result;
         }
 

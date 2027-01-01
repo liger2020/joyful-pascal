@@ -28,8 +28,7 @@ import kotlinx.coroutines.withContext
 
 data class RealityLockUiState(
   val preferences: RealityLockPreferences = RealityLockPreferences(),
-  val effectiveState: RealityLockEffectiveState = RealityLockEffectiveState.INACTIVE,
-  val hasAmbientLightSensor: Boolean = false
+  val effectiveState: RealityLockEffectiveState = RealityLockEffectiveState.INACTIVE
 )
 
 /**
@@ -98,7 +97,6 @@ class RealityLockDelegate(
   }
 
   init {
-    _state.update { it.copy(hasAmbientLightSensor = lightSensor != null) }
     scope.launch {
       val loaded = withContext(ioDispatcher) {
         runCatching { repository.loadRealityLockPreferences() }

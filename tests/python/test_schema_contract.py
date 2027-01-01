@@ -245,10 +245,6 @@ def _extract_cs_dict_keys(method_body: str, exclude: Set[str] | None = None) -> 
     return keys
 
 
-def _extract_cs_public_fields(class_body: str) -> Set[str]:
-    return set(_extract_cs_public_field_types(class_body).keys())
-
-
 def _extract_cs_public_field_types(class_body: str) -> Dict[str, str]:
     matches = re.findall(
         r"^\s*public\s+(?!const\b|static\b|class\b|sealed\b)([A-Za-z0-9_<>\[\]?]+)\s+([A-Za-z0-9_]+)\s*(?:=|;)",
@@ -256,10 +252,6 @@ def _extract_cs_public_field_types(class_body: str) -> Dict[str, str]:
         flags=re.MULTILINE,
     )
     return {name: typ for typ, name in matches}
-
-
-def _extract_kt_data_class_fields(kt_text: str, class_name: str) -> Set[str]:
-    return set(_extract_kt_data_class_field_types(kt_text, class_name).keys())
 
 
 def _extract_kt_data_class_field_types(kt_text: str, class_name: str) -> Dict[str, str]:

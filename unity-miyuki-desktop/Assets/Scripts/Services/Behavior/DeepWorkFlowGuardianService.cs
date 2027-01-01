@@ -283,11 +283,6 @@ namespace JoyfulPascal.Desktop.Behavior
             UpdatePreferences(p => p.useCalendarConsent = enabled, resetCalendarCache: !enabled);
         }
 
-        public void SetUseGentleSenseFatigue(bool enabled)
-        {
-            UpdatePreferences(p => p.useGentleSenseFatigue = enabled);
-        }
-
         public void SetAutoSipTeaOnRecovery(bool enabled)
         {
             UpdatePreferences(p => p.autoSipTeaOnRecovery = enabled);

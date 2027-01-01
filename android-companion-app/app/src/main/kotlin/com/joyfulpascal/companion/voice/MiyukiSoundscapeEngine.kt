@@ -407,10 +407,6 @@ class MiyukiSoundscapeEngine(
     updateSettings(_uiState.value.settings.copy(isPlaying = next))
   }
 
-  fun setPlaying(playing: Boolean) {
-    updateSettings(_uiState.value.settings.copy(isPlaying = playing))
-  }
-
   fun selectTrack(trackId: String, autoPlay: Boolean = true, persist: Boolean = true) {
     val validId = SoundscapePcmSynthesizer.TRACKS.firstOrNull { it.id == trackId }?.id
       ?: SoundscapePcmSynthesizer.TRACK_RHODES
@@ -456,8 +452,6 @@ class MiyukiSoundscapeEngine(
     }
   }
 
-  fun currentMoodOverlay(): MoodWeatherAudioOverlay = moodOverlay
-
   fun setMoodWeatherAudioOverlay(overlay: MoodWeatherAudioOverlay) {
     val safe = overlay.sanitized()
     moodOverlay = safe
@@ -482,8 +476,6 @@ class MiyukiSoundscapeEngine(
     flowProfile = FlowGuardianAudioProfile()
   }
 
-  fun currentSleepProfile(): SleepSanctuaryAudioProfile = sleepProfile
-
   fun setSleepSanctuaryAudioProfile(lullabyWarmth01: Float, pinkSleepBed01: Float, sleepFadeGain01: Float) {
     val next = SleepSanctuaryAudioProfile(
       isActive = true,
@@ -507,8 +499,6 @@ class MiyukiSoundscapeEngine(
       stopPlaybackLoop()
     }
   }
-
-  fun currentRoomAcousticProfile(): com.joyfulpascal.companion.ai.RoomAcousticProfile = roomAcousticProfile
 
   fun setRoomAcousticProfile(profile: com.joyfulpascal.companion.ai.RoomAcousticProfile) {
     roomAcousticProfile = profile

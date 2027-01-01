@@ -60,7 +60,6 @@ namespace JoyfulPascal.Desktop.Sync
             new VersionSpec(12, 466, 290, 22, 6, 36, 2, 37)
         };
 
-        public const int MinVersion = 1;
         public const int MaxVersion = 12;
 
         public static bool[,] EncodeUtf8(string text, out int version)

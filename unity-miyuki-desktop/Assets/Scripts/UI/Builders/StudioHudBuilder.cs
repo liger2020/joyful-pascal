@@ -662,7 +662,6 @@ namespace JoyfulPascal.Desktop.UI
 
             view.StoryBarRoot = rt.gameObject;
             view.StoryBarRect = rt;
-            view.StoryBarGroup = cg;
         }
 
         private static void BuildZenRestorePill(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)

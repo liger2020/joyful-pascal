@@ -22,7 +22,7 @@ import sys
 import addon_utils
 import bmesh
 import bpy
-from mathutils import Euler, Matrix, Vector
+from mathutils import Matrix, Vector
 
 
 def parse_args():

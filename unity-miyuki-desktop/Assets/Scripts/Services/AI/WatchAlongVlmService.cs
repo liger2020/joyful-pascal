@@ -153,15 +153,6 @@ namespace JoyfulPascal.Desktop.AI
             PublishStateChanged(enabled ? "Group watch banter enabled." : "Group watch banter disabled.");
         }
 
-        public void SetChangeThreshold(float threshold01)
-        {
-            ChangeThreshold01 = float.IsNaN(threshold01) || float.IsInfinity(threshold01)
-                ? DefaultChangeThreshold01 : Math.Clamp(threshold01, 0.01f, 0.90f);
-            PersistPreferencesSafely();
-        }
-
-        public void SetPrivacyBlocklistEnabled(bool enabled) { PrivacyBlocklistEnabled = enabled; PersistPreferencesSafely(); }
-
         public void Tick(float dt)
         {
             if (_disposed || !IsWatching || IsRequestInFlight || IsFullscreenDndActive) return;

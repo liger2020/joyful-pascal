@@ -87,7 +87,6 @@ namespace JoyfulPascal.Desktop.Voice
         public static IReadOnlyList<VoicePresetOption> AllEnglishPresets => AllEnglishPresetList;
         public static IReadOnlyList<VoicePresetOption> JapanesePresets => JapanesePresetList;
 
-        public static IReadOnlyList<VoicePresetOption> GetAnimeEnglishPresets() => EnglishPresetList;
         public static IReadOnlyList<VoicePresetOption> GetAllEnglishPresets() => AllEnglishPresetList;
 
         public static bool IsRealisticPreset(string presetId)

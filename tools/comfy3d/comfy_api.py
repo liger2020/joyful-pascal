@@ -92,11 +92,6 @@ class Comfy3DClient:
         except Exception as exc:
             print(f"[Comfy3DClient] Warning calling /free: {exc}")
 
-    def get_object_info(self, node_name: str | None = None) -> dict:
-        path = f"/object_info/{urllib.parse.quote(node_name)}" if node_name else "/object_info"
-        with urllib.request.urlopen(f"{self.base_url}{path}", timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
     def upload_image(self, image_path: str, subfolder: str = "", overwrite: bool = True) -> str:
         filename = os.path.basename(image_path)
         boundary = f"----JoyfulPascalBoundary{uuid.uuid4().hex}"

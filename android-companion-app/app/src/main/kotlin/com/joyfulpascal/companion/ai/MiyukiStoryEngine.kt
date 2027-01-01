@@ -196,9 +196,6 @@ class MiyukiStoryEngine(
 
   fun anniversaryEpisodes(): List<StoryEpisode> = episodesList.filter { it.isAnniversaryEpisode }
 
-  fun unlockedEpisodes(bondState: CompanionBondState?): List<StoryEpisode> =
-    episodesList.filter { isEpisodeUnlocked(it.episodeId, bondState) }
-
   fun startEpisodeWithBondCheck(
     episodeId: String,
     bondState: CompanionBondState?
@@ -230,35 +227,6 @@ class MiyukiStoryEngine(
 
     val targetIdx = progress.currentChapterIndex.coerceIn(0, RESEARCH_WEEK_CHAPTER_IDS.lastIndex)
     return startEpisode(RESEARCH_WEEK_CHAPTER_IDS[targetIdx])
-  }
-
-  fun advanceStoryArcDayForSession(
-    arcId: String = RESEARCH_WEEK_ARC_ID,
-    simulatedDateIso: String = todayDateProvider()
-  ): StoryArcProgress {
-    var progress = getArcProgress(arcId)
-    val clampedIdx = progress.currentChapterIndex.coerceIn(0, RESEARCH_WEEK_CHAPTER_IDS.lastIndex)
-    val currentChap = RESEARCH_WEEK_CHAPTER_IDS[clampedIdx]
-    val completed = if (currentChap in progress.completedChapterIds) {
-      progress.completedChapterIds
-    } else {
-      progress.completedChapterIds + currentChap
-    }
-    val nextIdx = if (progress.lastChapterDateIso != simulatedDateIso ||
-      progress.currentChapterIndex < RESEARCH_WEEK_CHAPTER_IDS.lastIndex
-    ) {
-      minOf(RESEARCH_WEEK_CHAPTER_IDS.lastIndex, progress.currentChapterIndex + 1)
-    } else {
-      progress.currentChapterIndex
-    }
-    progress = progress.copy(
-      currentChapterIndex = nextIdx,
-      completedChapterIds = completed,
-      lastChapterDateIso = simulatedDateIso
-    )
-    saveSingleArcProgress(progress)
-    _uiState.value = _uiState.value.copy(arcProgress = getArcProgress(RESEARCH_WEEK_ARC_ID))
-    return progress
   }
 
   fun unlockArcFlag(arcId: String, flag: String) {

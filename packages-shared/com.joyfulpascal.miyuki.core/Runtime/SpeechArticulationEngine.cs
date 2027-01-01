@@ -1218,17 +1218,6 @@ namespace JoyfulPascal.Miyuki.Core
     {
         public const float CrossFadeSeconds = 0.12f;
 
-        public static readonly string[] LowerFaceSpeechArkit52Shapes =
-        {
-            "jawOpen", "jawForward", "jawLeft", "jawRight",
-            "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
-            "mouthSmileLeft", "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight",
-            "mouthDimpleLeft", "mouthDimpleRight", "mouthStretchLeft", "mouthStretchRight",
-            "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper",
-            "mouthPressLeft", "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight",
-            "mouthUpperUpLeft", "mouthUpperUpRight", "tongueOut"
-        };
-
         private float _speechDominance01;
         public float SpeechDominance01 => _speechDominance01;
 

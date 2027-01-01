@@ -99,7 +99,6 @@ namespace JoyfulPascal.Desktop.UI
             grid.cellSize = new Vector2(50f, 18f);
             grid.spacing = new Vector2(3f, 2f);
             grid.childAlignment = TextAnchor.UpperCenter;
-            view.ScheduleCalendarGridRoot = gridGo;
 
             view.ScheduleDayButtons.Clear();
             view.ScheduleDayLabels.Clear();
@@ -123,7 +122,6 @@ namespace JoyfulPascal.Desktop.UI
             scrollLe.minHeight = 64f;
 
             view.ScheduleModalRoot = rootGo;
-            view.ScheduleModalRect = rt;
         }
 
         /// <summary>
@@ -209,7 +207,6 @@ namespace JoyfulPascal.Desktop.UI
             view.EnvNightSlider = DesktopUiTheme.CreateLabeledSlider("EnvNightSlider", content, theme, "Night Ambience", 0f, 1f, 0f, out view.EnvNightValueText, DesktopUiTheme.AccentEmerald);
 
             view.EnvironmentModalRoot = rootGo;
-            view.EnvironmentModalRect = rt;
         }
 
         /// <summary>

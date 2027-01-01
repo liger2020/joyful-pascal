@@ -343,14 +343,6 @@ def verify_onnx_runtime_sessions(
     }
 
 
-def resolve_cached_model_paths(cache_dir: Optional[Path] = None) -> Dict[str, Path]:
-    base = Path(cache_dir) if cache_dir is not None else DEFAULT_MODEL_CACHE_DIR
-    return {
-        key: base / str(spec["filename"])
-        for key, spec in MODEL_SPECS.items()
-    }
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Setup & verify local GPU RTMW3D-x mocap environment.")
     parser.add_argument("--cache-dir", type=Path, default=None, help="Directory for cached ONNX weights.")

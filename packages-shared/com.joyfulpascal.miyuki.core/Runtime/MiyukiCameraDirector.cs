@@ -122,9 +122,6 @@ namespace JoyfulPascal.Miyuki.Core
         private float _bokehBladeCurvature = 0.9f;
         private float _bokehFocusSmoothTime = 0.045f;
 
-        public event Action<bool> OnDynamicMvCameraChanged;
-        public event Action<DanceMvCameraStyle> OnMvCameraStyleChanged;
-
         public CameraViewAngle CurrentView => currentView;
         public string CurrentViewName => ToViewName(currentView);
         public float GoalFov => _goalFov;
@@ -517,7 +514,6 @@ namespace JoyfulPascal.Miyuki.Core
             if (dynamicMvCameraEnabled == enabled) return;
             dynamicMvCameraEnabled = enabled;
             if (!dynamicMvCameraEnabled) _danceGoalRollDeg = 0f;
-            OnDynamicMvCameraChanged?.Invoke(dynamicMvCameraEnabled);
             if (_isDanceMode && !dynamicMvCameraEnabled)
             {
                 if (_hasGroupDanceOverride && !_isOverlayFraming)
@@ -548,7 +544,6 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 _danceGoalRollDeg = 0f;
             }
-            OnMvCameraStyleChanged?.Invoke(mvCameraStyle);
         }
 
         public DanceMvCameraStyle CycleMvCameraStyle()

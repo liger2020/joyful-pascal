@@ -85,8 +85,6 @@ export const viewerState = {
   pmremEnvTarget: null,
   pmremBakedKey: '',
   hdriEnvCache: {},
-  hdriActiveFile: '',
-  hdriLoadToken: 0,
 
   // Emotion, gesture, speech & liveliness
   activeEmotion: 'neutral',
@@ -182,13 +180,11 @@ export const viewerState = {
   detachInteractivePropFn: null,
   onStudioRoomLoadedFn: null,
   onDeskMemorySlotTapFn: null,
-  onDeskPhotoWallThermalRefreshFn: null,
   resetLipSyncCoarticulationFn: null,
   detachWardrobeStudioFn: null,
   onAvatarLoadedWardrobeFn: null,
   onWardrobeRenderStyleRefreshFn: null,
   onWardrobeActivityChangedFn: null,
-  onWardrobeThermalRefreshFn: null,
   clearLivePoseFn: null,
   onAvatarLoadedLookDevFn: null,
   onClearLookDevSdfFn: null,
@@ -197,7 +193,6 @@ export const viewerState = {
   onLumenMirrorConfigChangedFn: null,
   onLumenMirrorRefreshFn: null,
   onStepLumenMirrorFn: null,
-  wardrobeDeskChairCollidersEnabled: true,
 
   // AR Desk tap-to-walk state
   arWalk: {

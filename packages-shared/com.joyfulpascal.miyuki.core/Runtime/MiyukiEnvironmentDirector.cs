@@ -665,12 +665,6 @@ namespace JoyfulPascal.Miyuki.Core
             SetWorkPeriod(next);
         }
 
-        public void CycleWeatherPreset()
-        {
-            WeatherPreset next = (WeatherPreset)(((int)weatherPreset + 1) % 6);
-            SetWeatherPreset(next);
-        }
-
         public void ApplyImmediate()
         {
             ResolveReferences();

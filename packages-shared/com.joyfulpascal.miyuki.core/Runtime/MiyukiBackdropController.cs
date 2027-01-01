@@ -288,13 +288,6 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        public void ToggleDanceStageMode()
-        {
-            SetDanceStageMode(danceStageMode == DanceStageMode.CozyRoomOpenFloor
-                ? DanceStageMode.CrystalHoloStage
-                : DanceStageMode.CozyRoomOpenFloor);
-        }
-
         public void SetDanceAudioVisuals(float beatPulse01, IReadOnlyList<float> eqBands01)
         {
             CrystalStage.SetDanceAudioVisuals(crystalHoloStageRoot, beatPulse01, eqBands01);

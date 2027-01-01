@@ -245,7 +245,6 @@ namespace JoyfulPascal.Miyuki.Core
         public const float MaxWarmthTintDeviation = 0.18f;
         public const float MinWarmthChannel = 1f - MaxWarmthTintDeviation; // 0.82
         public const float MaxWarmthChannel = 1f + MaxWarmthTintDeviation; // 1.18
-        public const float AmbientHearthMaxHz = 10f;
         public const long AmbientHearthMinIntervalMs = 100L;
         public const int AmbientHearthMinKelvin = 2200;
         public const int AmbientHearthMaxKelvin = 2700;

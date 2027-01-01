@@ -254,10 +254,6 @@ internal class RosterStore(
     return safe
   }
 
-  fun selectActiveCharacter(characterId: String): CharacterRosterStore = synchronized(repoLock) {
-    saveRosterStoreLocked(selectActive(loadRosterStoreLocked(), characterId))
-  }
-
   fun cloneMixedCharacter(sourceCharacterId: String? = null): CharacterRosterStore = synchronized(repoLock) {
     saveRosterStoreLocked(cloneMixed(loadRosterStoreLocked(), sourceCharacterId))
   }
@@ -272,9 +268,5 @@ internal class RosterStore(
 
   fun toggleSquadMember(characterId: String): CharacterRosterStore = synchronized(repoLock) {
     saveRosterStoreLocked(toggleSquadMember(loadRosterStoreLocked(), characterId))
-  }
-
-  fun updateGroupConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore = synchronized(repoLock) {
-    saveRosterStoreLocked(updateGroupConfig(loadRosterStoreLocked(), transform))
   }
 }

@@ -228,22 +228,4 @@ internal class AssistantVaultStoreManager(
       ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for AssistantVaultStore")
     return sanitized to encrypted
   }
-
-  internal fun mergeFromSyncLocked(
-    syncedReminders: List<CompanionReminder>,
-    syncedNotes: List<QuickNoteItem>
-  ): AssistantVaultStore {
-    val current = loadRawFullStoreLocked()
-    val mergedReminders = com.joyfulpascal.companion.sync.LanSyncMergeEngine.mergeReminders(
-      current.reminders,
-      syncedReminders,
-      maxItems = MAX_REMINDERS
-    )
-    val mergedNotes = com.joyfulpascal.companion.sync.LanSyncMergeEngine.mergeQuickNotes(
-      current.quickNotes,
-      syncedNotes,
-      maxItems = MAX_QUICK_NOTES
-    )
-    return saveStoreLocked(AssistantVaultStore(reminders = mergedReminders, quickNotes = mergedNotes))
-  }
 }

@@ -398,7 +398,6 @@ namespace JoyfulPascal.Desktop.Sync
     {
         public const int ProtocolVersion = 2;
         public const int MasterKeyBytes = 32;
-        public const int SubkeyBytes = 32;
         public const int IvBytes = 16;
         public const int MacBytes = 32;
         public const int MaxFrameBytes = 8 * 1024 * 1024;

@@ -104,15 +104,6 @@ namespace JoyfulPascal.Miyuki.Core
             return state.Value;
         }
 
-        public Vector3 GetAngularVelocityProxy(string boneKey)
-        {
-            if (string.IsNullOrEmpty(boneKey) || !_states.TryGetValue(boneKey, out SpringBoneState state))
-            {
-                return Vector3.zero;
-            }
-            return new Vector3(state.Derivative.x, state.Derivative.y, state.Derivative.z);
-        }
-
         /// <summary>
         /// SmoothDamp over unit quaternion manifold with shortest-arc hemisphere alignment.
         /// </summary>

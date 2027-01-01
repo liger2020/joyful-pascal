@@ -386,14 +386,6 @@ class VoiceAndLipSyncManager(
     )
   }
 
-  fun clearCompanionMoodProsody() {
-    activeMoodRateMultiplier = 1.0f
-    activeMoodPitchMultiplier = 1.0f
-  }
-
-  fun currentMoodProsodyModifiers(): Pair<Float, Float> =
-    activeMoodRateMultiplier to activeMoodPitchMultiplier
-
   private fun applyActiveVoiceToTtsEngine() {
     val engine = tts ?: return
     runCatching {

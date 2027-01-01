@@ -6,7 +6,6 @@ import functools
 import html as html_lib
 import http.server
 import json
-import os
 import re
 import shutil
 import struct

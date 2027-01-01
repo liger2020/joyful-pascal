@@ -72,38 +72,6 @@ data class SpeechArticulationFrame(
       )
     }
 
-    fun scaleAll(src: SpeechArticulationFrame, factor01: Float): SpeechArticulationFrame {
-      val f = clampSafe01(factor01)
-      if (f <= 0.0001f) return ZERO
-      if (f >= 0.9999f) return src
-      return SpeechArticulationFrame(
-        jawOpen = src.jawOpen * f,
-        mouthClose = src.mouthClose * f,
-        mouthFunnel = src.mouthFunnel * f,
-        mouthPucker = src.mouthPucker * f,
-        mouthRollLower = src.mouthRollLower * f,
-        mouthRollUpper = src.mouthRollUpper * f,
-        mouthPress = src.mouthPress * f,
-        mouthStretch = src.mouthStretch * f,
-        mouthSmile = src.mouthSmile * f,
-        mouthLowerDown = src.mouthLowerDown * f,
-        mouthUpperUp = src.mouthUpperUp * f,
-        mouthShrugUpper = src.mouthShrugUpper * f,
-        tongueOut = src.tongueOut * f,
-        browInnerUp = src.browInnerUp * f,
-        browOuterUp = src.browOuterUp * f,
-        cheekSquint = src.cheekSquint * f,
-        breathInhale = src.breathInhale * f,
-        syllableStress = src.syllableStress * f,
-        audioRms = src.audioRms * f,
-        aa = src.aa * f,
-        ih = src.ih * f,
-        ou = src.ou * f,
-        ee = src.ee * f,
-        oh = src.oh * f
-      )
-    }
-
     /**
      * Feature #20 (C9): Computes exaggerated ARKit-52 mouth/lip boost for slow-replay shadowing
      * (up to 1.30x at 0.65x speed). Strictly disabled (1.0x) during Option 1 ASMR.

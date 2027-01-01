@@ -268,6 +268,9 @@ namespace JoyfulPascal.Mobile
                 case "handProp":
                 case "setDeviceTilt":
                 case "triggerPhoneShake":
+                case "setDeskWallArtDataUrl":
+                case "setDeskKeepsakeVisual":
+                case "setDeskTeacupStyle":
                     // Accepted gracefully by mobile Vulkan host; extended handlers can bind incrementally.
                     break;
                 default:

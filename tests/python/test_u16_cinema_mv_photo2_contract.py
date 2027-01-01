@@ -16,8 +16,6 @@ import json
 import math
 from pathlib import Path
 
-import pytest
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 GOLDEN_PATH = REPO_ROOT / "tests" / "golden" / "u16_cinema_mv_photo2_vectors.json"

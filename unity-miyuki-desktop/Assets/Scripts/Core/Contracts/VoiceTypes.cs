@@ -331,23 +331,6 @@ namespace JoyfulPascal.Desktop.Voice
     }
 
     /// <summary>
-    /// Published on CompanionEventBus when global Push-to-Talk microphone capture starts or stops.
-    /// </summary>
-    public readonly struct PushToTalkStateChangedEvent
-    {
-        public readonly bool IsRecording;
-        public readonly float InputLevel01;
-        public readonly string StatusText;
-
-        public PushToTalkStateChangedEvent(bool isRecording, float inputLevel01 = 0f, string statusText = null)
-        {
-            IsRecording = isRecording;
-            InputLevel01 = inputLevel01;
-            StatusText = statusText ?? string.Empty;
-        }
-    }
-
-    /// <summary>
     /// Published on CompanionEventBus when Whisper STT produces a non-empty user transcript.
     /// </summary>
     public readonly struct SttTranscriptReadyEvent

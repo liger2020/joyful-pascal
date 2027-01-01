@@ -22,7 +22,6 @@ namespace JoyfulPascal.Desktop.Voice
         private const int TapRingMask = TapRingCapacity - 1;
 
         private AudioStemKind _stemKind = AudioStemKind.Voice;
-        private IAudioStemRouter _router;
         private readonly float[] _ringBuffer = new float[TapRingCapacity];
         private uint _writePos;
         private uint _readPos;
@@ -44,7 +43,6 @@ namespace JoyfulPascal.Desktop.Voice
         public void Configure(AudioStemKind stemKind, IAudioStemRouter router)
         {
             _stemKind = stemKind;
-            _router = router;
             _effectiveGain = router != null ? router.GetEffectiveGain(stemKind) : 1.0f;
         }
 

@@ -257,11 +257,6 @@ namespace JoyfulPascal.Miyuki.Core
             return report.ResolvedProfile;
         }
 
-        public void ResetToRestPose()
-        {
-            if (_initialized) _poseCompositor?.RestoreRestPoses();
-        }
-
         public void SetPoseFrozen(bool frozen)
         {
             if (frozen)

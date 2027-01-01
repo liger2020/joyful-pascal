@@ -696,10 +696,7 @@ internal class ArCameraController(
     isOpenRequested = true
     ++openGeneration
   }
-  internal fun currentOpenGenerationForTest(): Long = synchronized(lock) { openGeneration }
   internal fun runUnderLockForTest(action: () -> Unit) = synchronized(lock) { action() }
-  internal fun hasActiveCameraDeviceForTest(): Boolean = synchronized(lock) { cameraDevice != null }
-  internal fun hasActiveCaptureSessionForTest(): Boolean = synchronized(lock) { captureSession != null }
   internal fun setBackgroundThreadForTest(thread: HandlerThread?) {
     synchronized(lock) { backgroundThread = thread }
   }

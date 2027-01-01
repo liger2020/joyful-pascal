@@ -337,7 +337,6 @@ class AndroidMediaCodecMvExporter(
     const val COLOR_RANGE_LIMITED = 2
     const val COLOR_FORMAT_YUV420_FLEXIBLE = 2135033992
     const val COLOR_FORMAT_YUV_P010 = 54
-    const val AV1_MAIN10 = 2
     const val AV1_MAIN10_HDR10 = 4096
     const val HEVC_MAIN10 = 2
     const val HEVC_MAIN10_HDR10 = 4096

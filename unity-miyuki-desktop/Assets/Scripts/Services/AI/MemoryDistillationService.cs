@@ -102,29 +102,6 @@ namespace JoyfulPascal.Desktop.AI
             }
         }
 
-        public IReadOnlyList<MemoryBlockDto> GetBlocks(MemoryCategory? filter = null)
-        {
-            IReadOnlyList<MemoryBlockDto> all = _storage != null
-                ? _storage.LoadMemoryBlocks()
-                : Array.Empty<MemoryBlockDto>();
-
-            if (!filter.HasValue)
-            {
-                return all;
-            }
-
-            string targetCat = MemoryCategoryHelper.ToDisplayString(filter.Value);
-            var filtered = new List<MemoryBlockDto>();
-            for (int i = 0; i < all.Count; i++)
-            {
-                if (string.Equals(all[i].category, targetCat, StringComparison.OrdinalIgnoreCase))
-                {
-                    filtered.Add(all[i]);
-                }
-            }
-            return filtered;
-        }
-
         public MemoryBlockDto AddBlock(MemoryCategory category, string content, bool isPinned = true, string sourceSessionId = "manual")
         {
             if (_storage == null || string.IsNullOrWhiteSpace(content)) return null;
@@ -192,32 +169,6 @@ namespace JoyfulPascal.Desktop.AI
                 }
             }
             return false;
-        }
-
-        public IReadOnlyList<string> GetPrioritizedMemoriesForPrompt(int maxItems = 12)
-        {
-            IReadOnlyList<MemoryBlockDto> all = _storage != null
-                ? _storage.LoadMemoryBlocks()
-                : Array.Empty<MemoryBlockDto>();
-            if (all.Count == 0 || maxItems <= 0) return Array.Empty<string>();
-
-            var sorted = new List<MemoryBlockDto>(all);
-            sorted.Sort((a, b) =>
-            {
-                int pinCmp = b.isPinned.CompareTo(a.isPinned);
-                if (pinCmp != 0) return pinCmp;
-                int confCmp = b.confidence.CompareTo(a.confidence);
-                if (confCmp != 0) return confCmp;
-                return b.updatedAtMs.CompareTo(a.updatedAtMs);
-            });
-
-            int count = Math.Min(maxItems, sorted.Count);
-            var lines = new List<string>(count);
-            for (int i = 0; i < count; i++)
-            {
-                lines.Add($"[{sorted[i].category}] {sorted[i].content}");
-            }
-            return lines;
         }
 
         public async Task<IReadOnlyList<MemoryBlockDto>> DistillNowAsync(CancellationToken ct = default)

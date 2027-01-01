@@ -362,13 +362,5 @@ namespace JoyfulPascal.Miyuki.Core
                 poseCompositor.EnsureDanceFeetAboveFloor(rootTf, MotionMatchingConstants.MinFloorClearanceMeters);
             }
         }
-
-        private static Vector3 NormalizeSignedEuler(Vector3 euler)
-        {
-            return new Vector3(
-                euler.x > 180f ? euler.x - 360f : euler.x,
-                euler.y > 180f ? euler.y - 360f : euler.y,
-                euler.z > 180f ? euler.z - 360f : euler.z);
-        }
     }
 }

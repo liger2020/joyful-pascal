@@ -109,14 +109,11 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _hairBrushActive;
         private float _hairBrushElapsed;
         private float _hairBrushSideSign; // -1 = left, +1 = right
-        private Vector3 _hairBrushWorldPos;
         private Vector2 _hairBrushDragDelta;
         private float _hairBrushWeight;
 
         private Vector3 _activeHeadAdditiveEulerDeg;
         private TactileFacialOverlay _currentFacialOverlay;
-
-        public event Action<TouchZoneKind, Vector3> OnTouchZoneTriggered;
 
         public TouchZoneKind ActiveTouchZone => _activeZone;
         public TouchZoneKind LastTriggeredZone => _lastTriggeredZone;
@@ -410,7 +407,6 @@ namespace JoyfulPascal.Miyuki.Core
                     _zoneDuration = HairBrushReleaseSeconds;
                     _hairBrushActive = true;
                     _hairBrushElapsed = 0f;
-                    _hairBrushWorldPos = safePoint;
                     _hairBrushDragDelta = SanitizeVector2(dragDelta);
                     if (rootTf != null)
                     {
@@ -437,7 +433,6 @@ namespace JoyfulPascal.Miyuki.Core
                     break;
             }
 
-            OnTouchZoneTriggered?.Invoke(zone, safePoint);
             return zone;
         }
 

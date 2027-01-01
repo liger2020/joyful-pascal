@@ -34,7 +34,6 @@ namespace JoyfulPascal.Desktop.UI
         public Toggle LanHrvToggle;
         public Toggle NightDimToggle;
         public Button PurgeRamButton;
-        public TextMeshProUGUI WellnessNoticeText;
     }
 
     /// <summary>
@@ -315,7 +314,7 @@ namespace JoyfulPascal.Desktop.UI
                 true,
                 out _);
 
-            ui.WellnessNoticeText = DesktopUiTheme.CreateText(
+            DesktopUiTheme.CreateText(
                 "SleepWellnessNotice",
                 bodyGo.transform,
                 theme,

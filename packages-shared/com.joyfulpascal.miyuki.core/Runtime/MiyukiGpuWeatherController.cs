@@ -178,15 +178,6 @@ namespace JoyfulPascal.Miyuki.Core
             return IsReady;
         }
 
-        public void SetTier(bool highTier)
-        {
-            int targetCap = highTier ? HighParticleCapacity : BalancedParticleCapacity;
-            if (_capacity != targetCap && _atlasTexture != null)
-            {
-                Initialize(_atlasTexture, _spaceTransform, targetCap);
-            }
-        }
-
         public void ApplyState(
             WeatherPreset preset,
             bool backdropVisible,

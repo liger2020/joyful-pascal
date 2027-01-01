@@ -167,7 +167,6 @@ namespace JoyfulPascal.Desktop.Activities
         private string _vlmUrlOverrideForTests;
         private bool _disposed;
 
-        public event Action<DoodleGuessResult> OnGuessEvaluated;
         public event Action OnCanvasUpdated;
         public event Action OnStateChanged;
 
@@ -393,7 +392,6 @@ namespace JoyfulPascal.Desktop.Activities
             {
                 var emptyRes = new DoodleGuessResult(string.Empty, "Sketch a few lines first and I'll guess!", 0f, false, false, false, 0);
                 _lastGuessLine = emptyRes.SpokenLine;
-                OnGuessEvaluated?.Invoke(emptyRes);
                 return emptyRes;
             }
 
@@ -558,7 +556,6 @@ namespace JoyfulPascal.Desktop.Activities
                 rejectedNonLoopback,
                 matched,
                 xpAwarded);
-            OnGuessEvaluated?.Invoke(result);
             OnStateChanged?.Invoke();
             return result;
         }

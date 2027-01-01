@@ -36,7 +36,6 @@ namespace JoyfulPascal.Desktop.UI
 
         // Dockable Windows Live Mini-Widget HUD Card (OFF by default)
         public GameObject MiniWidgetRoot;
-        public RectTransform MiniWidgetRect;
         public TextMeshProUGUI MiniWidgetHeaderText;
         public TextMeshProUGUI MiniWidgetFocusText;
         public Button MiniWidgetPomodoroBtn;
@@ -324,7 +323,6 @@ namespace JoyfulPascal.Desktop.UI
                 DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 9.5f, 60f, 24f, true, out _);
 
             mesh.MiniWidgetRoot = card.gameObject;
-            mesh.MiniWidgetRect = rt;
             mesh.MiniWidgetRoot.SetActive(false);
         }
     }

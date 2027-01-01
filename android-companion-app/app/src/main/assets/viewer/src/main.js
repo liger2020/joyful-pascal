@@ -10,7 +10,10 @@ import { fadeToAction, attachPointerListeners } from './vrmaPlayer.js';
 import { loadStudioRoom } from './rooms.js';
 import { registerArWalkHooks } from './arWalk.js';
 import { registerInteractivePlayHooks } from './interactivePlay.js';
-import { registerDeskPhotoWallHooks } from './deskPhotoWall.js';
+import {
+  registerDeskPhotoWallHooks,
+  disposeDeskPhotoWallResources,
+} from './deskPhotoWall.js';
 import { registerWardrobeStudioHooks } from './wardrobeStudio.js';
 import {
   registerHoloChalkHooks,
@@ -84,6 +87,7 @@ if (renderer && renderer.domElement && typeof renderer.domElement.addEventListen
   renderer.domElement.addEventListener('webglcontextrestored', handleHoloChalkContextRestored, false);
 }
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', disposeDeskPhotoWallResources, false);
   window.addEventListener('pagehide', disposeHoloChalkBoard, false);
   window.addEventListener('pagehide', disposeBakedFaceSdfTexture, false);
   window.addEventListener('pagehide', disposeLumenMirrorLight, false);

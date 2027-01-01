@@ -72,8 +72,6 @@ namespace JoyfulPascal.Desktop.UI
 
         // Right-side Cozy Play-Together Drawer (x=[858..1262], y=[140..604], clear of Clock & PropBar)
         public GameObject DrawerRoot;
-        public RectTransform DrawerRect;
-        public CanvasGroup DrawerGroup;
         public TextMeshProUGUI DrawerTimerText;
         public Button DrawerCloseButton;
 
@@ -97,7 +95,6 @@ namespace JoyfulPascal.Desktop.UI
         public Button RhythmDur60Button;
         public Button RhythmDur90Button;
         public Button RhythmLaunchButton;
-        public TextMeshProUGUI RhythmLaunchLabel;
         public TextMeshProUGUI RhythmSummaryText;
 
         // Tab 1: Rock-Paper-Scissors
@@ -116,7 +113,6 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI DoodlePromptText;
         public TextMeshProUGUI DoodleModeBadgeText;
         public RawImage DoodleCanvasImage;
-        public RectTransform DoodleCanvasRect;
         public DoodleCanvasPointerRelay DoodlePointerRelay;
         public readonly List<Button> DoodleColorButtons = new List<Button>(5);
         public readonly List<Image> DoodleColorRings = new List<Image>(5);
@@ -142,8 +138,6 @@ namespace JoyfulPascal.Desktop.UI
 
         // Bottom-Center Live Rhythm Cheer Concert HUD (above StudioDanceMiniBar, y=[122..192])
         public GameObject RhythmHudRoot;
-        public RectTransform RhythmHudRect;
-        public CanvasGroup RhythmHudGroup;
         public TextMeshProUGUI RhythmHudBpmText;
         public TextMeshProUGUI RhythmHudJudgmentText;
         public TextMeshProUGUI RhythmHudComboText;
@@ -253,8 +247,7 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiTheme.AttachSpringPanel(panel.gameObject);
 
             cv.DrawerRoot = panel.gameObject;
-            cv.DrawerRect = rt;
-            cv.DrawerGroup = panel.GetComponent<CanvasGroup>() ?? panel.gameObject.AddComponent<CanvasGroup>();
+            if (panel.GetComponent<CanvasGroup>() == null) panel.gameObject.AddComponent<CanvasGroup>();
 
             var vlg = panel.gameObject.AddComponent<VerticalLayoutGroup>();
             vlg.padding = new RectOffset(12, 12, 10, 10);
@@ -324,7 +317,7 @@ namespace JoyfulPascal.Desktop.UI
             cv.RhythmDur90Button = DesktopUiTheme.CreateButton("Dur90Btn", durRow, theme, "90s", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10.5f, null, 28f, true, out _);
             cv.RhythmDur90Button.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            cv.RhythmLaunchButton = DesktopUiTheme.CreateButton("LaunchRhythmBtn", col, theme, "Start Rhythm Cheer on Holo Stage", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 12f, null, 38f, true, out cv.RhythmLaunchLabel);
+            cv.RhythmLaunchButton = DesktopUiTheme.CreateButton("LaunchRhythmBtn", col, theme, "Start Rhythm Cheer on Holo Stage", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 12f, null, 38f, true, out _);
             cv.RhythmLaunchButton.gameObject.AddComponent<LayoutElement>().preferredHeight = 38f;
 
             Image sumCard = DesktopUiTheme.CreatePanel("RhythmSumCard", col, theme.RoundedPanelSprite, DesktopUiTheme.InputBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle);
@@ -413,7 +406,6 @@ namespace JoyfulPascal.Desktop.UI
             var relay = rawGo.AddComponent<DoodleCanvasPointerRelay>();
             relay.TargetRect = rawRt;
             cv.DoodleCanvasImage = rawImg;
-            cv.DoodleCanvasRect = rawRt;
             cv.DoodlePointerRelay = relay;
 
             // Color swatches + Brush size quick-pick + Undo / Clear
@@ -518,7 +510,7 @@ namespace JoyfulPascal.Desktop.UI
             rt.pivot = new Vector2(0.5f, 0f);
             rt.anchoredPosition = new Vector2(0f, 122f);
             rt.sizeDelta = new Vector2(604f, 70f);
-            cv.RhythmHudGroup = hud.GetComponent<CanvasGroup>() ?? hud.gameObject.AddComponent<CanvasGroup>();
+            if (hud.GetComponent<CanvasGroup>() == null) hud.gameObject.AddComponent<CanvasGroup>();
 
             var vlg = hud.gameObject.AddComponent<VerticalLayoutGroup>();
             vlg.padding = new RectOffset(12, 12, 6, 6);
@@ -581,7 +573,6 @@ namespace JoyfulPascal.Desktop.UI
             cv.RhythmStopButton = DesktopUiTheme.CreateButton("RhythmStopBtn", botRow, theme, "Stop", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 48f, 26f, true, out _);
 
             cv.RhythmHudRoot = hud.gameObject;
-            cv.RhythmHudRect = rt;
         }
     }
 }

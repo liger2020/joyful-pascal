@@ -97,7 +97,6 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly WebcamPoseMirrorService _webcamService;
         private readonly ICompanionStorage _storage;
         private readonly CompanionBondAndRoutineService _bondService;
-        private readonly MiyukiSoundscapeMixer _soundscapeMixer;
         private readonly MiyukiStoryController _storyController;
         private readonly CompanionEventBus _eventBus;
         private readonly ISystemClock _clock;
@@ -135,7 +134,6 @@ namespace JoyfulPascal.Desktop.Creative
         private float _fallbackBeatClock;
         private bool _disposed;
 
-        public event Action<ChoreographyCoachBeatResult> OnBeatScored;
         public event Action<ChoreographyCoachSessionSummary> OnSessionCompleted;
 
         public bool IsActive => _isActive;
@@ -162,7 +160,6 @@ namespace JoyfulPascal.Desktop.Creative
             _webcamService = webcamService;
             _storage = storage;
             _bondService = bondService;
-            _soundscapeMixer = soundscapeMixer;
             _storyController = storyController;
             _eventBus = eventBus;
             _clock = clock ?? new SystemClock();
@@ -190,21 +187,6 @@ namespace JoyfulPascal.Desktop.Creative
                 _persistedState.Clone(),
                 $"Coach latency calibrated to {(clamped >= 0 ? "+" : "")}{clamped} ms.",
                 isExternalSync: false));
-        }
-
-        public ChoreographyCoachRecordDto GetBestRecordForRoutine(string routineId)
-        {
-            if (_persistedState?.records == null || string.IsNullOrWhiteSpace(routineId)) return null;
-            string clean = routineId.Trim();
-            for (int i = 0; i < _persistedState.records.Count; i++)
-            {
-                ChoreographyCoachRecordDto rec = _persistedState.records[i];
-                if (rec != null && string.Equals(rec.routineId, clean, StringComparison.OrdinalIgnoreCase))
-                {
-                    return rec.Clone();
-                }
-            }
-            return null;
         }
 
         /// <summary>
@@ -688,7 +670,6 @@ namespace JoyfulPascal.Desktop.Creative
                 sessionAccuracy01: sessionAcc,
                 comboMilestoneTier: milestoneTier);
 
-            OnBeatScored?.Invoke(beatResult);
             return beatResult;
         }
 

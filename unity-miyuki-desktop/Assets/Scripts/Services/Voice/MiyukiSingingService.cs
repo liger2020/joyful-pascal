@@ -703,22 +703,6 @@ namespace JoyfulPascal.Desktop.Voice
             }
         }
 
-        public void SetVibratoDepthCents(float depthCents)
-        {
-            float clamped = float.IsFinite(depthCents) ? Math.Clamp(depthCents, 0f, 45f) : 24f;
-            _v2Prefs.vibratoDepthCents = clamped;
-            PersistV2Preferences();
-            PublishV2StateChanged();
-        }
-
-        public void SetBreathiness(float breathiness01)
-        {
-            float clamped = float.IsFinite(breathiness01) ? Math.Clamp(breathiness01, 0f, 0.75f) : 0.25f;
-            _v2Prefs.breathiness01 = clamped;
-            PersistV2Preferences();
-            PublishV2StateChanged();
-        }
-
         public void SetDuetCoachOptIn(bool enabled)
         {
             _v2Prefs.duetCoachOptIn = enabled;
@@ -848,12 +832,6 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 PublishV2StateChanged();
             }
-        }
-
-        public void SetVocalVolume(float volume01)
-        {
-            _vocalVolume = float.IsFinite(volume01) ? Mathf.Clamp01(volume01) : 0.80f;
-            if (_vocalAudioSource != null) _vocalAudioSource.volume = _vocalVolume;
         }
 
         public bool SelectSong(string songId)

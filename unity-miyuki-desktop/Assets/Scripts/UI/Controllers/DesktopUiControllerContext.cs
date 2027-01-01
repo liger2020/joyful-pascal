@@ -124,8 +124,6 @@ namespace JoyfulPascal.Desktop.UI
         public Func<Task> OnImportExternalDanceAsync;
         public Action OnCycleAvatarRenderStyle;
         public Action OnUpdateRenderStyleButtonLabel;
-        public Action OnToggleVoiceLanguage;
-        public Action OnCycleVoicePreset;
         public Action OnUpdateStudioPillDockHighlights;
         public Action OnOpenShowdownCoach;
 
@@ -524,18 +522,6 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (response == null || LanternGuardrailsService == null) return (response, false);
             LanternReplyAuditResult enAudit = await LanternGuardrailsService.RunOptionalLocalReflectionPassAsync(userPrompt, response.CleanText, ct);
-            LanternReplyAuditResult jpAudit = !string.IsNullOrWhiteSpace(response.SpokenJapaneseText)
-                ? LanternGuardrailsService.AuditAndSanitizeAssistantReply(response.SpokenJapaneseText)
-                : null;
-            return ApplyReplyAuditToResponse(response, enAudit, jpAudit, turnEval);
-        }
-
-        public (LlmChatResponse Response, bool ModifiedOrCrisis) AuditAssistantResponse(
-            LlmChatResponse response,
-            LanternTurnEvaluation turnEval = null)
-        {
-            if (response == null || LanternGuardrailsService == null) return (response, false);
-            LanternReplyAuditResult enAudit = LanternGuardrailsService.AuditAndSanitizeAssistantReply(response.CleanText);
             LanternReplyAuditResult jpAudit = !string.IsNullOrWhiteSpace(response.SpokenJapaneseText)
                 ? LanternGuardrailsService.AuditAndSanitizeAssistantReply(response.SpokenJapaneseText)
                 : null;

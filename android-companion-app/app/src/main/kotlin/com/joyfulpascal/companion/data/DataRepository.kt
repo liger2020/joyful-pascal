@@ -281,7 +281,6 @@ class DataRepository(
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
   fun saveSettings(settings: CompanionSettings) = settingsStore.saveSettings(settings)
-  suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = chatAndMemoryStore.loadChatHistory(limit)
   suspend fun loadChatHistoryPage(limit: Int = 60, beforeTimestampMs: Long? = null): ChatHistoryPage = chatAndMemoryStore.loadChatHistoryPage(limit, beforeTimestampMs)
   suspend fun searchChatHistory(query: String, limit: Int = 50): List<ChatMessage> = chatAndMemoryStore.searchChatHistory(query, limit)
   suspend fun insertOrUpdateMessage(msg: ChatMessage) = chatAndMemoryStore.insertOrUpdateMessage(msg)
@@ -337,12 +336,10 @@ class DataRepository(
   fun deleteImportedVrmaDance(danceId: String) = mediaImportStore.deleteImportedVrmaDance(danceId)
   fun loadRosterStore(): CharacterRosterStore = rosterStore.loadRosterStore()
   fun saveRosterStore(store: CharacterRosterStore) { rosterStore.saveRosterStore(store) }
-  fun selectActiveRosterCharacter(characterId: String): CharacterRosterStore = rosterStore.selectActiveCharacter(characterId)
   fun cloneMixedRosterCharacter(sourceId: String? = null): CharacterRosterStore = rosterStore.cloneMixedCharacter(sourceId)
   fun cycleRosterCharacterStyle(characterId: String): CharacterRosterStore = rosterStore.cycleCharacterRenderStyle(characterId)
   fun deleteRosterCharacter(characterId: String): CharacterRosterStore = rosterStore.deleteCharacter(characterId)
   fun toggleRosterSquadMember(characterId: String): CharacterRosterStore = rosterStore.toggleSquadMember(characterId)
-  fun updateGroupDanceConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore = rosterStore.updateGroupConfig(transform)
   fun loadRagKnowledgeStore(): RagKnowledgeStore = ragStoreManager.loadStore()
   fun saveRagKnowledgeStore(store: RagKnowledgeStore): RagKnowledgeStore =
     ragStoreManager.saveStore(store).also { ragStoreRevisionCounter++ }
@@ -354,7 +351,6 @@ class DataRepository(
   fun loadRagDocumentVectors(docId: String): Map<String, QuantizedVector>? =
     ragStoreManager.loadDocumentVectors(docId)
   fun saveRagConceptGraph(graph: StudyConceptGraph) = ragStoreManager.saveConceptGraph(graph)
-  fun loadRagConceptGraph(): StudyConceptGraph = ragStoreManager.loadConceptGraph()
   fun loadPhotoDiaryStore(): PhotoDiaryStore = photoDiaryStoreManager.loadStore()
   fun savePhotoDiaryEntry(entry: PhotoDiaryEntrySummary, jpegBytes: ByteArray): Result<PhotoDiaryEntrySummary> = photoDiaryStoreManager.savePhotoEntry(entry, jpegBytes)
   fun loadPhotoDiaryImageBytes(entryId: String): ByteArray? = photoDiaryStoreManager.loadPhotoBytes(entryId)

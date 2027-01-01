@@ -3560,25 +3560,5 @@ namespace JoyfulPascal.Companion
                 ? _holoChalkBoardController.GetDiagnostics()
                 : default;
         }
-
-        // ---------------------------------------------------------------------
-        // Serialization DTOs
-        // ---------------------------------------------------------------------
-        [Serializable]
-        public class BodyProportionsPayload
-        {
-            public float bust;
-            public float waist;
-            public float hip;
-            public float thigh;
-        }
-
-        [Serializable]
-        public class LookAtPayload
-        {
-            public float normX;
-            public float normY;
-            public bool active;
-        }
     }
 }

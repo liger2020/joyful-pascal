@@ -40,7 +40,6 @@ namespace JoyfulPascal.Miyuki.Core
     /// </summary>
     public sealed class MiyukiInteractivePropController : IDisposable
     {
-        public const float MaxAllowedGripDriftMeters = 0.02f;
         public const float ReachTriggerDistanceMeters = 0.56f;
         public const float ApproachDurationSeconds = 0.24f;
         public const float ReachOutDurationSeconds = 0.28f;
@@ -82,11 +81,6 @@ namespace JoyfulPascal.Miyuki.Core
         private TactileFacialOverlay _currentFacialOverlay;
         private bool _hasEmittedHandOff;
 
-        private Transform _cachedRightHand;
-        private Transform _cachedLeftHand;
-        private MiyukiBackdropController _lastBackdrop;
-
-        public event Action<InteractivePropKind, InteractivePropPhase> OnPropPhaseChanged;
         public event Action<InteractivePropKind> OnPropHandedOff;
         public event Action<MiyukiFoleyKind, float> OnFoleyRequested;
 
@@ -112,21 +106,6 @@ namespace JoyfulPascal.Miyuki.Core
         {
             _starlightLanternVariantEnabled = enabled;
             SyncActivePropVisualVisibility();
-        }
-
-        public static InteractivePropKind ParsePropKind(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return InteractivePropKind.None;
-            string n = raw.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
-            return n switch
-            {
-                "teacup" or "tea" or "cup" => InteractivePropKind.TeaCup,
-                "snack" or "cookie" or "biscuit" or "pastry" or "taiyaki" => InteractivePropKind.Snack,
-                "plushie" or "plush" or "shiba" or "shibaplushie" => InteractivePropKind.Plushie,
-                "notebook" or "book" or "diary" => InteractivePropKind.Notebook,
-                "umbrella" or "umb" or "parasol" => InteractivePropKind.Umbrella,
-                _ => InteractivePropKind.None
-            };
         }
 
         public static string ToDisplayName(InteractivePropKind kind) => kind switch
@@ -202,7 +181,6 @@ namespace JoyfulPascal.Miyuki.Core
 
             RestoreHiddenDeskOriginal();
             _isPausedForActivity = false;
-            _lastBackdrop = backdropController;
             _activeProp = kind;
             _isDraggedByUser = true;
             _autoReleaseAfterUseSec = 0f;
@@ -504,9 +482,6 @@ namespace JoyfulPascal.Miyuki.Core
             Transform chest = ResolveBone(HumanBodyBones.UpperChest, poseCompositor, animator, vrmInstance)
                            ?? ResolveBone(HumanBodyBones.Chest, poseCompositor, animator, vrmInstance);
             Transform head = poseCompositor?.HeadBone ?? ResolveBone(HumanBodyBones.Head, poseCompositor, animator, vrmInstance);
-
-            _cachedLeftHand = lHand;
-            _cachedRightHand = rHand;
 
             Vector3 charForward = rootTf != null ? rootTf.forward : Vector3.forward;
             Vector3 charUp = rootTf != null ? rootTf.up : Vector3.up;
@@ -937,7 +912,6 @@ namespace JoyfulPascal.Miyuki.Core
             if (_phase == next) return;
             _phase = next;
             _phaseElapsed = 0f;
-            OnPropPhaseChanged?.Invoke(_activeProp, _phase);
         }
 
         // ---------------------------------------------------------------------
@@ -1807,9 +1781,6 @@ namespace JoyfulPascal.Miyuki.Core
             _umbrellaCanopyPivot = null;
             _notebookLeftPagePivot = null;
             _notebookRightPagePivot = null;
-            _cachedLeftHand = null;
-            _cachedRightHand = null;
-            _lastBackdrop = null;
         }
     }
 }

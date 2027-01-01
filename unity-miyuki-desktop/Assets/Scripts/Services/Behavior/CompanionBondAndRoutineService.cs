@@ -325,16 +325,6 @@ namespace JoyfulPascal.Desktop.Behavior
             return false;
         }
 
-        public bool TriggerUnlockedHeartBowIfAvailable()
-        {
-            if (!HasUnlockedReward(CircadianRoutineSchedule.RewardBondHeartBowGesture) &&
-                CurrentBondLevel < 4)
-            {
-                return false;
-            }
-            return _bridge != null && _bridge.TriggerHeartBowGesture(2.8f);
-        }
-
         public string BuildLlmContextLine()
         {
             _currentSlot = ResolveCurrentSlot();
@@ -345,25 +335,10 @@ namespace JoyfulPascal.Desktop.Behavior
                 _currentSlot);
         }
 
-        public string FormatHudBadgeText()
-        {
-            _currentSlot = ResolveCurrentSlot();
-            return CircadianRoutineSchedule.FormatBadgeSummary(
-                _currentSlot,
-                CurrentMood,
-                CurrentEnergy01,
-                CurrentBondLevel);
-        }
-
         public CompanionVisualBias ComputeCurrentVisualBias()
         {
             _currentSlot = ResolveCurrentSlot();
             return CircadianRoutineSchedule.ComputeVisualBias(CurrentMood, CurrentEnergy01, _currentSlot);
-        }
-
-        public CompanionVoiceProsodyModifiers ComputeCurrentVoiceProsody()
-        {
-            return CircadianRoutineSchedule.ComputeVoiceProsodyModifiers(CurrentMood, CurrentEnergy01);
         }
 
         public void ApplyVisualAndVoiceBiases()

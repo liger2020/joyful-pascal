@@ -21,8 +21,6 @@ import kotlinx.serialization.json.Json
 data class LiveConcertRemoteUiState(
   val snapshot: ConcertRemoteAckSnapshot = ConcertRemoteAckSnapshot(),
   val isPairedDesktopAvailable: Boolean = false,
-  val isOfflinePreview: Boolean = true,
-  val isSending: Boolean = false,
   val statusDetail: String = "Offline Preview · Pair PC in LAN Mesh for Live Remote"
 )
 
@@ -77,8 +75,6 @@ class LiveConcertRemoteDelegate(
         _state.update {
           it.copy(
             isPairedDesktopAvailable = true,
-            isOfflinePreview = false,
-            isSending = true,
             statusDetail = "Sending ${verb.name} to ${peer.deviceName}..."
           )
         }
@@ -91,8 +87,6 @@ class LiveConcertRemoteDelegate(
               it.copy(
                 snapshot = ack,
                 isPairedDesktopAvailable = true,
-                isOfflinePreview = false,
-                isSending = false,
                 statusDetail = if (ack.accepted) {
                   "Connected (${peer.deviceName}) · ${ack.phase} · ${ack.vramTierLabel}"
                 } else {
@@ -102,7 +96,7 @@ class LiveConcertRemoteDelegate(
             }
           } else {
             _state.update {
-              it.copy(isSending = false, statusDetail = "Connected (${peer.deviceName}) · ACK parse fallback")
+              it.copy(statusDetail = "Connected (${peer.deviceName}) · ACK parse fallback")
             }
           }
         }.onFailure { err ->
@@ -216,8 +210,6 @@ class LiveConcertRemoteDelegate(
       it.copy(
         snapshot = next.copy(serverUtcMs = System.currentTimeMillis()),
         isPairedDesktopAvailable = false,
-        isOfflinePreview = true,
-        isSending = false,
         statusDetail = detail
       )
     }

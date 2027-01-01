@@ -30,11 +30,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // 3 Tabs
         public Button TabMvButton;
-        public Image TabMvBg;
         public Button TabWebcamButton;
-        public Image TabWebcamBg;
         public Button TabPhotoButton;
-        public Image TabPhotoBg;
         public GameObject TabMvBody;
         public GameObject TabWebcamBody;
         public GameObject TabPhotoBody;
@@ -271,11 +268,11 @@ namespace JoyfulPascal.Desktop.UI
                 11f, 24f, 22f, pill: true, out _);
 
             RectTransform tabsRow = DesktopUiTheme.CreateRow("TabsRow", rt, 4f, 26f);
-            v.TabMvButton = CreateTabBtn("TabMvBtn", tabsRow, theme, "MV Director", true, out v.TabMvBg, 1.0f);
-            v.TabWebcamButton = CreateTabBtn("TabWebcamBtn", tabsRow, theme, "Webcam", false, out v.TabWebcamBg, 0.82f);
-            v.TabPhotoButton = CreateTabBtn("TabPhotoBtn", tabsRow, theme, "4K Photo", false, out v.TabPhotoBg, 0.85f);
+            v.TabMvButton = CreateTabBtn("TabMvBtn", tabsRow, theme, "MV Director", true, out _, 1.0f);
+            v.TabWebcamButton = CreateTabBtn("TabWebcamBtn", tabsRow, theme, "Webcam", false, out _, 0.82f);
+            v.TabPhotoButton = CreateTabBtn("TabPhotoBtn", tabsRow, theme, "4K Photo", false, out _, 0.85f);
             Release30DUiView r30d = StudioRelease30DBuilder.EnsureView(view);
-            r30d.TabBroadcastButton = CreateTabBtn("TabBroadcastBtn", tabsRow, theme, "Broadcast & Packs", false, out r30d.TabBroadcastBg, 1.38f);
+            r30d.TabBroadcastButton = CreateTabBtn("TabBroadcastBtn", tabsRow, theme, "Broadcast & Packs", false, out _, 1.38f);
 
             BuildMvTab(rt, theme, v);
             BuildWebcamTab(rt, theme, v);

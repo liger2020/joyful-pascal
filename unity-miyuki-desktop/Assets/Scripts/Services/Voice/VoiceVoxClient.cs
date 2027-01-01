@@ -11,19 +11,10 @@ namespace JoyfulPascal.Desktop.Voice
     /// </summary>
     public static class VoiceVoxClient
     {
-        public const int DefaultRequestTimeoutSeconds = 15;
         private const float MinSliceSeconds = 0.0001f;
         private const float VoicedVowelWeight = 0.90f;
         private const float UnvoicedVowelWeight = 0.65f;
         private const float NasalMoraWeight = 0.45f;
-
-        /// <summary>
-        /// Builds a validated loopback URI for GET /version.
-        /// </summary>
-        public static bool TryBuildVersionUri(string baseUrl, out Uri uri, out string error)
-        {
-            return LoopbackUrlValidator.TryBuildEndpointUri(baseUrl, "/version", out uri, out error);
-        }
 
         /// <summary>
         /// Builds a validated loopback URI for GET /speakers.

@@ -316,23 +316,6 @@ export function setGaussianSplatDepthOcclusion(enabled, softness = 0.06) {
 }
 
 /**
- * Optionally binds a WebGL2 scene DepthTexture for soft ellipsoid intersection feathering.
- * Passing null safely falls back to hardware depthTest occlusion.
- */
-export function bindGaussianSplatSceneDepth(depthTexture, viewportW = 1, viewportH = 1, nearPlane = 0.05, farPlane = 50.0) {
-  if (!sortState.material) return;
-  if (depthTexture) {
-    sortState.material.uniforms.uSceneDepthTex.value = depthTexture;
-    sortState.material.uniforms.uHasSceneDepthTex.value = 1.0;
-    sortState.material.uniforms.uViewportSize.value.set(Math.max(1, viewportW), Math.max(1, viewportH));
-    sortState.material.uniforms.uCameraNearFar.value.set(Math.max(0.001, nearPlane), Math.max(0.1, farPlane));
-  } else {
-    sortState.material.uniforms.uSceneDepthTex.value = sortState.dummyDepthTexture;
-    sortState.material.uniforms.uHasSceneDepthTex.value = 0.0;
-  }
-}
-
-/**
  * Packs 45 interleaved floats [basis0_R, basis0_G, basis0_B, ..., basis14_B] into 48 bytes
  * matching C# SplatShL3Packed and HLSL MiyukiGaussianSplat.shader byte-for-byte.
  * @param {Float32Array|number[]} interleaved45

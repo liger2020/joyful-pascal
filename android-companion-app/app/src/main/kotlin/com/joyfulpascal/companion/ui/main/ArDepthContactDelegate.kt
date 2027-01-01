@@ -12,12 +12,9 @@ import kotlinx.coroutines.flow.update
 
 data class ArDepthContactUiState(
   val isArDeskActive: Boolean = false,
-  val isDepthApiSupported: Boolean = false,
   val isDepthApiActive: Boolean = false,
   val thermalDepthHz: Float = 15.0f,
-  val surfaceConfidence01: Float = 0f,
-  val surfaceSlopeDeg: Float = 0f,
-  val lastSnapshot: ArDepthFrameSnapshot = ArDepthFrameSnapshot.FLAT_FALLBACK
+  val surfaceSlopeDeg: Float = 0f
 )
 
 /**
@@ -50,20 +47,17 @@ class ArDepthContactDelegate(
         it.copy(
           isArDeskActive = false,
           isDepthApiActive = false,
-          surfaceConfidence01 = 0f,
-          surfaceSlopeDeg = 0f,
-          lastSnapshot = ArDepthFrameSnapshot.FLAT_FALLBACK
+          surfaceSlopeDeg = 0f
         )
       }
       return
     }
 
-    val supported = sessionProvider.probeSupport()
+    sessionProvider.probeSupport()
     val hz = ArDepthMath.resolveTargetDepthHz(thermalTier)
     _state.update {
       it.copy(
         isArDeskActive = true,
-        isDepthApiSupported = supported,
         thermalDepthHz = hz
       )
     }
@@ -80,9 +74,7 @@ class ArDepthContactDelegate(
       _state.update {
         it.copy(
           isDepthApiActive = false,
-          surfaceConfidence01 = 0f,
-          surfaceSlopeDeg = 0f,
-          lastSnapshot = ArDepthFrameSnapshot.FLAT_FALLBACK
+          surfaceSlopeDeg = 0f
         )
       }
     }
@@ -97,9 +89,7 @@ class ArDepthContactDelegate(
       viewportController.clearArDepthSurface()
       _state.update {
         it.copy(
-          isDepthApiActive = false,
-          surfaceConfidence01 = 0f,
-          lastSnapshot = ArDepthFrameSnapshot.FLAT_FALLBACK
+          isDepthApiActive = false
         )
       }
     }
@@ -134,9 +124,7 @@ class ArDepthContactDelegate(
     _state.update {
       it.copy(
         isDepthApiActive = effective.isDepthApiActive,
-        surfaceConfidence01 = effective.confidence01,
-        surfaceSlopeDeg = effective.surfaceSlopeDeg,
-        lastSnapshot = effective
+        surfaceSlopeDeg = effective.surfaceSlopeDeg
       )
     }
     if (effective.isDepthApiActive) {

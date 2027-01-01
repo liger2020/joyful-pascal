@@ -152,7 +152,6 @@ namespace JoyfulPascal.Miyuki.Core
 
         public event Action<bool> OnDanceModeChanged;
         public event Action<string> OnRoutineChanged;
-        public event Action<IReadOnlyList<ExternalDanceEntry>> OnExternalDancesRefreshed;
         public event Action<int> OnChoreographyBeatChanged;
 
         public bool IsDanceActive => isDanceActive;
@@ -418,7 +417,6 @@ namespace JoyfulPascal.Miyuki.Core
                 Debug.LogWarning($"[MiyukiDanceController] I/O error enumerating external dances: {ex.Message}");
             }
 
-            OnExternalDancesRefreshed?.Invoke(_discoveredDances);
             return _discoveredDances;
         }
 
@@ -455,31 +453,6 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             ApplyDanceModeEntered(wasActive);
-        }
-
-        public async Task<bool> EnterDanceModeAsync(string routineId = null, DanceStageMode? stageOverride = null, bool autoPlayMusic = true)
-        {
-            ResolveReferences();
-            if (!string.IsNullOrWhiteSpace(routineId) &&
-                File.Exists(routineId) &&
-                string.Equals(Path.GetExtension(routineId), ".vrma", StringComparison.OrdinalIgnoreCase))
-            {
-                if (stageOverride.HasValue)
-                {
-                    stageMode = stageOverride.Value;
-                }
-
-                bool loaded = await LoadExternalDanceFileAsync(routineId, enterDanceIfInactive: true);
-                if (!loaded || _isDestroyed || this == null) return false;
-                if (!autoPlayMusic && _audioSource != null)
-                {
-                    _usingPairedAudio = false;
-                }
-                return true;
-            }
-
-            EnterDanceMode(routineId, stageOverride, autoPlayMusic);
-            return isDanceActive;
         }
 
         private void ApplyDanceModeEntered(bool wasActive)
@@ -553,12 +526,6 @@ namespace JoyfulPascal.Miyuki.Core
             ActivityHost?.SetDanceModeActive(false);
 
             OnDanceModeChanged?.Invoke(false);
-        }
-
-        public void ToggleDanceMode()
-        {
-            if (isDanceActive) ExitDanceMode();
-            else EnterDanceMode(activeRoutineId, stageMode, autoPlayMusic: true);
         }
 
         public void SetStageMode(DanceStageMode mode)

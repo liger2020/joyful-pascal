@@ -20,7 +20,7 @@ import struct
 import sys
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import addon_utils
 import bpy

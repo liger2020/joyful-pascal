@@ -97,19 +97,6 @@ namespace JoyfulPascal.Miyuki.Core
         public TactileFacialOverlay CurrentFacialOverlay => _currentFacialOverlay;
         public Mesh PaperPlaneMesh => _paperPlaneMesh;
 
-        public static CursorToyKind ParseToyKind(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return CursorToyKind.None;
-            string n = raw.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
-            return n switch
-            {
-                "glowingfirefly" or "firefly" => CursorToyKind.GlowingFirefly,
-                "paperplane" or "plane" => CursorToyKind.PaperPlane,
-                "floatingpen" or "pen" => CursorToyKind.FloatingPen,
-                _ => CursorToyKind.None
-            };
-        }
-
         public static string ToDisplayName(CursorToyKind kind) => kind switch
         {
             CursorToyKind.GlowingFirefly => "Firefly",

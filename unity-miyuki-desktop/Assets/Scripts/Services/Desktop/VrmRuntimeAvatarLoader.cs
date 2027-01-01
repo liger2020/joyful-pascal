@@ -281,12 +281,6 @@ namespace JoyfulPascal.Desktop.Desktop
         // Saved External .vrm Wardrobe Outfit Slots
         // ---------------------------------------------------------------------
 
-        public IReadOnlyList<WardrobeSlotEntry> RefreshWardrobeSlots()
-        {
-            LoadWardrobeSlotsIndex();
-            return _wardrobeSlots;
-        }
-
         public async Task<AvatarLoadResult> ImportWardrobeSlotAsync(
             string sourceFilePath,
             string displayName = null,

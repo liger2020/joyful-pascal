@@ -39,7 +39,6 @@ namespace JoyfulPascal.Miyuki.Core
     /// </summary>
     public static class FaceMicroDetailEvaluator
     {
-        public const float DefaultMicroCreaseStrength = 0.45f;
         public const float DefaultTearMeniscusBoost = 0.35f;
         public const float DefaultBlushBoost = 0.25f;
 

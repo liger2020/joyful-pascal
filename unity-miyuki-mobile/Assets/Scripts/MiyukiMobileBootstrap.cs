@@ -136,7 +136,6 @@ namespace JoyfulPascal.Mobile
         private string _performanceTier = "nominal";
         private string _roomStage = "Cozy Study Desk";
 
-        public string ActivePerformanceTier => _performanceTier;
         private string _renderStyle = AvatarStyleProfileHelper.ModeAuto;
         private ResolvedAvatarRenderProfile _resolvedRenderProfile = ResolvedAvatarRenderProfile.AnimeToon;
         private string _activity = "SeatedIdle";
@@ -3296,20 +3295,6 @@ namespace JoyfulPascal.Mobile
             int count = 0;
             foreach (var _ in instance.Vrm.Expression.Clips) count++;
             return count;
-        }
-
-        private static int CountMaterials(GameObject root)
-        {
-            var unique = new HashSet<Material>();
-            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
-            {
-                if (r.sharedMaterials == null) continue;
-                foreach (var m in r.sharedMaterials)
-                {
-                    if (m != null) unique.Add(m);
-                }
-            }
-            return unique.Count;
         }
     }
 }

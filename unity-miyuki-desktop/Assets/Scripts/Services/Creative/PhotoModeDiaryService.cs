@@ -236,12 +236,6 @@ namespace JoyfulPascal.Desktop.Creative
             _bridge.SetExpression(emotion);
         }
 
-        public void PreviewEyeGaze(float normX, float normY, bool active)
-        {
-            if (_disposed || _bridge == null) return;
-            _bridge.SetLookAtTarget(normX, normY, active);
-        }
-
         public void ApplyLightingPreset(string presetId)
         {
             if (_disposed) return;

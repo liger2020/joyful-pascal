@@ -26,7 +26,6 @@ namespace JoyfulPascal.Desktop.Behavior
         private readonly IAmbientScreenColorProbe _ambientProbe;
         private readonly LocalAmbientHearthClient _ambientHearth;
         private readonly Func<FlowGuardianPreferences> _hearthConfigProvider;
-        private readonly CompanionEventBus _eventBus;
         private readonly ISystemClock _clock;
         private readonly Func<bool> _isAsmrProbe;
         private readonly Func<bool> _isDndProbe;
@@ -80,7 +79,6 @@ namespace JoyfulPascal.Desktop.Behavior
             _ambientProbe = ambientProbe;
             _ambientHearth = ambientHearth;
             _hearthConfigProvider = hearthConfigProvider;
-            _eventBus = eventBus;
             _clock = clock ?? new SystemClock();
             _isAsmrProbe = isAsmrProbe;
             _isDndProbe = isDndProbe;
@@ -276,12 +274,6 @@ namespace JoyfulPascal.Desktop.Behavior
             }
 
             // Return current Desktop scalar snapshot (still strictly scalars only)
-            RealityLockEffectiveState snap = CurrentState;
-            return RealityLockSolver.BuildScalarWireJson(in snap, _clock.UtcNowMs);
-        }
-
-        public string ExportCurrentScalarJson()
-        {
             RealityLockEffectiveState snap = CurrentState;
             return RealityLockSolver.BuildScalarWireJson(in snap, _clock.UtcNowMs);
         }

@@ -191,15 +191,6 @@ def ensure_color_layer(bm):
     return col_layer
 
 
-def set_face_outline_alpha(faces, col_layer, alpha: float):
-    a = max(0.0, min(1.0, alpha))
-    for f in faces:
-        if not f.is_valid:
-            continue
-        for loop in f.loops:
-            loop[col_layer] = (1.0, 1.0, 1.0, a)
-
-
 def add_uv_box(bm, uv_layer, mat_idx: int, min_u: Vector, max_u: Vector, uv_scale=(1.0, 1.0),
                bevel_width: float = 0.0, col_layer=None, outline_alpha: float = 1.0, bevel_outline_alpha: float = 0.30):
     p0 = u2b(min_u.x, min_u.y, min_u.z)

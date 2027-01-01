@@ -359,7 +359,6 @@ namespace JoyfulPascal.Desktop.UI
             view.ClipCustomAskButton = DesktopUiTheme.CreateButton("AskBtn", askRow, theme, "Ask", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, 42f, 28f, false, out _);
 
             view.ClipboardMenuRoot = panel.gameObject;
-            view.ClipboardMenuRect = rt;
         }
 
         private static void BuildChatDrawer(Transform root, DesktopUiThemeResources theme, DesktopUiView view)

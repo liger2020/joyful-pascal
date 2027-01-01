@@ -1441,17 +1441,6 @@ namespace JoyfulPascal.Desktop.AI
             return chars[0];
         }
 
-        private static string ResolveBackendUrl(DesktopSettingsDto desk, LlmBackendKind backend)
-        {
-            if (desk == null) return "http://127.0.0.1:1234";
-            return backend switch
-            {
-                LlmBackendKind.Ollama => string.IsNullOrWhiteSpace(desk.ollamaUrl) ? "http://127.0.0.1:11434" : desk.ollamaUrl,
-                LlmBackendKind.LlamaCpp => string.IsNullOrWhiteSpace(desk.llamaCppUrl) ? "http://127.0.0.1:8080" : desk.llamaCppUrl,
-                _ => string.IsNullOrWhiteSpace(desk.lmStudioUrl) ? "http://127.0.0.1:1234" : desk.lmStudioUrl
-            };
-        }
-
         private static void AppendBoundedBullet(List<string> list, string text)
         {
             if (list == null || string.IsNullOrWhiteSpace(text)) return;

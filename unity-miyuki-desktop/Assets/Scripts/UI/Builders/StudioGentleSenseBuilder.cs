@@ -29,7 +29,6 @@ namespace JoyfulPascal.Desktop.UI
         public GameObject WhyInspectorRoot;
         public TextMeshProUGUI WhySummaryText;
         public TextMeshProUGUI WhyFactorsText;
-        public TextMeshProUGUI NonDiagnosticNoticeText;
     }
 
     /// <summary>
@@ -245,7 +244,7 @@ namespace JoyfulPascal.Desktop.UI
 
             ui.WhyInspectorRoot.SetActive(false);
 
-            ui.NonDiagnosticNoticeText = DesktopUiTheme.CreateText(
+            DesktopUiTheme.CreateText(
                 "GentleNonDiagnosticNotice",
                 card.transform,
                 theme,

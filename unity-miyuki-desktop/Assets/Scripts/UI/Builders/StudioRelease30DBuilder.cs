@@ -26,7 +26,6 @@ namespace JoyfulPascal.Desktop.UI
 
         // Creative Studio Tab 3 — OBS Virtual Camera & Creator Mod Packs
         public Button TabBroadcastButton;
-        public Image TabBroadcastBg;
         public GameObject TabBroadcastBody;
         public Button VcamToggleButton;
         public TextMeshProUGUI VcamToggleLabel;

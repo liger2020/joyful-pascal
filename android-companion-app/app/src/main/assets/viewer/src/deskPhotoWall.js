@@ -543,7 +543,6 @@ export function updateDeskPhotoWallPulse(dt) {
 export function registerDeskPhotoWallHooks() {
   viewerState.onStudioRoomLoadedFn = onStudioRoomLoadedForPhotoWall;
   viewerState.onDeskMemorySlotTapFn = tryHandleDeskMemorySlotTap;
-  viewerState.onDeskPhotoWallThermalRefreshFn = applyDeskPhotoWallThermalProfile;
 }
 
 /**

@@ -341,8 +341,6 @@ data class PhotoWallState(
       "PorcelainSnowflake",
       "SakuraBlush"
     )
-    val MILESTONE_KEEPSAKE_ORDER = listOf("MilestoneLantern", "MemoryHourglass")
-    val MILESTONE_TEACUP_ORDER = listOf("AuroraGlaze", "KintsugiGold")
 
     fun createDefault(): PhotoWallState = PhotoWallState()
   }
