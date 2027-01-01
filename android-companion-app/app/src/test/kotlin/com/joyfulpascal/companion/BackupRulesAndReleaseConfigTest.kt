@@ -28,6 +28,7 @@ class BackupRulesAndReleaseConfigTest {
     "file" to "custom_dances",
     "file" to "custom_models",
     "file" to "custom_splats",
+    "file" to "custom_accessories",
     "file" to "creator_packs",
     "file" to "photo_diary",
     "database" to ".",

@@ -269,6 +269,38 @@ export function applyBodyProportions() {
 }
 
 /**
+ * Applies Miyuki-scoped MToon 1.0 (`@pixiv/three-vrm` v3 `*Factor` properties) rim-lighting
+ * defaults (with VRM 0.x fallback) onto an avatar MToonMaterial.
+ * @param {THREE.Material} m
+ * @param {boolean} isShibaMiyuki
+ */
+export function applyDefaultMToonRimTuning(m, isShibaMiyuki) {
+  if (!m || !m.isMToonMaterial) return;
+  const rimHex = isShibaMiyuki ? 0x6ee7b7 : 0xf1f5f9;
+  if (m.parametricRimColorFactor && typeof m.parametricRimColorFactor.setHex === 'function') {
+    m.parametricRimColorFactor.setHex(rimHex);
+  } else if (m.parametricRimColor && typeof m.parametricRimColor.setHex === 'function') {
+    m.parametricRimColor.setHex(rimHex);
+  }
+  if (m.parametricRimFresnelPowerFactor !== undefined) {
+    m.parametricRimFresnelPowerFactor = 4.2;
+  } else if (m.parametricRimFresnelPower !== undefined) {
+    m.parametricRimFresnelPower = 4.2;
+  }
+  if (m.parametricRimLiftFactor !== undefined) {
+    m.parametricRimLiftFactor = 0.08;
+  } else if (m.parametricRimLift !== undefined) {
+    m.parametricRimLift = 0.08;
+  }
+  if (m.rimLightingMixFactor !== undefined) {
+    m.rimLightingMixFactor = 0.65;
+  } else if (m.rimLightingMix !== undefined) {
+    m.rimLightingMix = 0.65;
+  }
+  m.needsUpdate = true;
+}
+
+/**
  * Mounts a loaded glTF/VRM scene, records bone rest quaternions, MToon outlines, SpringBone colliders, and triggers animations.
  * @param {object} gltf
  * @param {string} displayName
@@ -332,19 +364,7 @@ export function setupLoadedGLTF(gltf, displayName) {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       mats.forEach((m) => {
         if (m && m.isMToonMaterial) {
-          if (m.parametricRimColor !== undefined) {
-            m.parametricRimColor.setHex(viewerState.isShibaMiyukiActive ? 0x6ee7b7 : 0xf1f5f9);
-          }
-          if (m.parametricRimFresnelPower !== undefined) {
-            m.parametricRimFresnelPower = 4.2;
-          }
-          if (m.parametricRimLift !== undefined) {
-            m.parametricRimLift = 0.08;
-          }
-          if (m.rimLightingMix !== undefined) {
-            m.rimLightingMix = 0.65;
-          }
-          m.needsUpdate = true;
+          applyDefaultMToonRimTuning(m, viewerState.isShibaMiyukiActive);
         }
         if (m && m.isMToonMaterial && m.outlineWidthMode && m.outlineWidthMode !== 'none') {
           m.userData.defaultOutlineMode = m.outlineWidthMode;

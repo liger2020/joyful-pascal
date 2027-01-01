@@ -27,6 +27,17 @@ self.onmessage = function (e) {
 
   if (msg.type === 'sort') {
     if (!srcPos || count <= 1 || (msg.generation | 0) !== generation) {
+      // BP-18: Always reply with a 'stale' ack (returning any transferred outBuffer) so main-thread
+      // sortState.workerBusy never deadlocks permanently on generation mismatch.
+      const recycled = msg.outBuffer instanceof Float32Array ? msg.outBuffer : null;
+      if (recycled) {
+        self.postMessage(
+          { type: 'stale', generation: msg.generation | 0, indices: recycled },
+          [recycled.buffer]
+        );
+      } else {
+        self.postMessage({ type: 'stale', generation: msg.generation | 0 });
+      }
       return;
     }
 

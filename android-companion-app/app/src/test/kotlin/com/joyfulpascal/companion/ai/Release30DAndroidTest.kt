@@ -579,10 +579,18 @@ class Release30DAndroidTest {
       assertNull("Expected rejection for '$invalid'", MiyukiWidgetActions.sanitizeWidgetAction(invalid))
     }
 
-    // MainActivity.consumeValidatedWidgetAction consumes extra once via removeExtra
-    val fakeIntent = FakeWidgetIntent(extraAction = "photo_diary")
+    // MainActivity.consumeValidatedWidgetAction requires trampoline-minted auth nonce and consumes extra once via removeExtra
+    val authNonce = MiyukiWidgetActions.issueAuthenticatedLaunchNonce("photo_diary")
+    val fakeIntent = FakeWidgetIntent(extraAction = "photo_diary", authNonce = authNonce)
     assertEquals("photo_diary", MainActivity.consumeValidatedWidgetAction(fakeIntent))
     assertNull("Second consumption must return null after removeExtra", MainActivity.consumeValidatedWidgetAction(fakeIntent))
+
+    // SEC-04: Unauthenticated external Intent (without trampoline CSPRNG nonce) MUST be rejected!
+    val unauthenticatedVoiceIntent = FakeWidgetIntent(extraAction = "voice")
+    assertNull(
+      "Unauthenticated external Intent with EXTRA_WIDGET_ACTION=voice must be rejected",
+      MainActivity.consumeValidatedWidgetAction(unauthenticatedVoiceIntent)
+    )
 
     val hostileIntent = FakeWidgetIntent(extraAction = "drop_table")
     assertNull(MainActivity.consumeValidatedWidgetAction(hostileIntent))
@@ -651,9 +659,13 @@ class Release30DAndroidTest {
     assertFalse(MiyukiBridgeScriptBuilder.isValidCustomSplatUrl("https://evil.example/custom-splats/room.splat"))
   }
 
-  private class FakeWidgetIntent(extraAction: String?) : Intent() {
+  private class FakeWidgetIntent(
+    extraAction: String?,
+    authNonce: String? = null
+  ) : Intent() {
     private val extrasMap = LinkedHashMap<String, String>().apply {
       if (extraAction != null) put(MiyukiWidgetActions.EXTRA_WIDGET_ACTION, extraAction)
+      if (authNonce != null) put(MiyukiWidgetActions.EXTRA_WIDGET_AUTH_NONCE, authNonce)
     }
     val removedKeys = mutableListOf<String>()
     private var fakeData: Uri? = null

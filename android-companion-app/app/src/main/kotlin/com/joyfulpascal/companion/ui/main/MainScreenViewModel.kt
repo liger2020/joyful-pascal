@@ -49,12 +49,14 @@ class MainScreenViewModel(
   val viewportController: VrmViewportController = VrmViewportController(),
   private val ragStudyEngine: LocalRagStudyEngine = LocalRagStudyEngine(repository),
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-  private val assistantActionExecutor: AssistantActionExecutor = AndroidAssistantActionExecutor(application.applicationContext, repository)
+  private val assistantActionExecutor: AssistantActionExecutor = AndroidAssistantActionExecutor(application.applicationContext, repository),
+  private val closeRepositoryOnCleared: Boolean = false
 ) : AndroidViewModel(application) {
 
   constructor(application: Application) : this(
     application = application,
-    repository = DataRepository(application.applicationContext)
+    repository = DataRepository(application.applicationContext),
+    closeRepositoryOnCleared = true
   )
 
   private val _uiState = MutableStateFlow(CompanionUiState())
@@ -295,7 +297,7 @@ class MainScreenViewModel(
     onToggleSoundscapePlayPause = ::toggleSoundscapePlayPause, onSetStudioSheetOpen = ::setStudioSheetOpen,
     onYieldBilingualTheater = { reason -> performanceTheater.bilingualTheater.yieldToHigherPriority(reason) }
   )
-  private val chatStreamDelegate: ChatStreamDelegate = ChatStreamDelegate(
+  internal val chatStreamDelegate: ChatStreamDelegate = ChatStreamDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, geminiNanoEngine = geminiNanoEngine,
     ragStudyEngine = ragStudyEngine, viewportController = viewportController, voiceManager = voiceManager,
     singingController = singingController, wellnessSafety = wellnessSafety, bondDelegate = bondDelegate,
@@ -855,5 +857,6 @@ class MainScreenViewModel(
     viewportController.onGroupDanceClearedListener = null; viewportController.onSnapshotCapturedListener = null
     viewportController.onViewportPausedListener = null; viewportController.onArWalkStateChangedListener = null; viewportController.onDeskMemorySlotTappedListener = null
     viewportController.detachWebView()
+    if (closeRepositoryOnCleared) { runCatching { repository.close() } }
   }
 }

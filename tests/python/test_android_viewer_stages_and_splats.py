@@ -1286,3 +1286,142 @@ def test_f6_lumen_mirror_light_sh3_probe_and_cel_quantizer_v8():
     payload = _extract_pre_json(dom, "f6-results")
     assert payload["failures"] == [], f"F6 Lumen Mirror Light V8 checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 8
+
+
+def test_v8_bp18_splat_worker_stale_ack_and_clear_releases_worker_and_buffers() -> None:
+    """BP-18 regression: splatSortWorker.js must reply 'stale' on generation mismatch (zero workerBusy
+    deadlock), and clearGaussianSplat() must terminate sortState.worker & shrink peak typed-array buffers."""
+    runner_html = """<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <pre id="bp18-splat-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import { viewerState } from './src/state.js';
+    import { sceneContext } from './src/scene.js';
+    import {
+      ensureGaussianSplatGroup,
+      applySplatData,
+      updateGaussianSplatSort,
+      clearGaussianSplat,
+      getGaussianSplatDiagnostics,
+    } from './src/gaussianSplat.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(`${name}${detail ? ': ' + detail : ''}`);
+    }
+
+    function makeCloud(n) {
+      const positions = new Float32Array(n * 3);
+      const scales = new Float32Array(n * 3);
+      const rotations = new Float32Array(n * 4);
+      const colors = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        positions[i * 3] = ((i % 64) - 32) * 0.05;
+        positions[i * 3 + 1] = Math.floor(i / 64) * 0.05;
+        positions[i * 3 + 2] = -2.0 - (i % 13) * 0.04;
+        scales[i * 3] = scales[i * 3 + 1] = scales[i * 3 + 2] = 0.03;
+        rotations[i * 4 + 3] = 1.0;
+        colors[i * 4] = 0.6; colors[i * 4 + 1] = 0.7; colors[i * 4 + 2] = 0.9; colors[i * 4 + 3] = 0.85;
+      }
+      return { count: n, positions, scales, rotations, colors };
+    }
+
+    async function run() {
+      try {
+        // 1. Direct splatSortWorker.js stale generation ack test (must reply 'stale' & return transferred buffer!)
+        const directWorker = new Worker('./src/splatSortWorker.js');
+        const staleReply = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('splatSortWorker deadlocked on generation mismatch')), 3000);
+          directWorker.onmessage = (e) => {
+            clearTimeout(timer);
+            resolve(e.data);
+          };
+          directWorker.onerror = (err) => {
+            clearTimeout(timer);
+            reject(err);
+          };
+          directWorker.postMessage({ type: 'init', generation: 2, count: 8, positions: new Float32Array(24) });
+          const outBuf = new Float32Array(8);
+          directWorker.postMessage(
+            { type: 'sort', generation: 1, cx: 0, cy: 0, cz: 1, dx: 0, dy: 0, dz: -1, outBuffer: outBuf },
+            [outBuf.buffer]
+          );
+        });
+        directWorker.terminate();
+        check('bp18_worker_replies_stale_on_mismatch',
+          staleReply && staleReply.type === 'stale' && staleReply.generation === 1 && staleReply.indices instanceof Float32Array,
+          JSON.stringify(staleReply));
+
+        // 2. Rapid generation swap in gaussianSplat.js must recover cleanly without freezing workerBusy
+        sceneContext.scene = new THREE.Scene();
+        const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 100);
+        cam.position.set(0, 1.2, 2.0);
+        sceneContext.camera = cam;
+
+        const grp = ensureGaussianSplatGroup();
+        grp.visible = true;
+
+        applySplatData(makeCloud(4096));
+        updateGaussianSplatSort(cam, false);
+        // Immediately replace cloud with new generation while first sort is in flight
+        applySplatData(makeCloud(3072));
+        cam.position.set(0.4, 1.3, 1.8);
+        updateGaussianSplatSort(cam, false);
+
+        for (let w = 0; w < 50 && (getGaussianSplatDiagnostics().workerCompletedSorts < 1 || getGaussianSplatDiagnostics().workerBusy); w++) {
+          await fetch('/__wall_sleep?w=' + w);
+        }
+        const diagActive = getGaussianSplatDiagnostics();
+        check('bp18_worker_recovers_after_rapid_swap',
+          diagActive.workerActive === true &&
+          diagActive.workerBusy === false &&
+          diagActive.workerCompletedSorts >= 1 &&
+          diagActive.capacity >= 4096,
+          JSON.stringify(diagActive));
+
+        // 3. clearGaussianSplat() must terminate sortState.worker & release peak 4096+ typed-array buffers
+        clearGaussianSplat();
+        const diagCleared = getGaussianSplatDiagnostics();
+        check('bp18_clear_terminates_worker',
+          diagCleared.workerActive === false && diagCleared.workerBusy === false,
+          JSON.stringify(diagCleared));
+        check('bp18_clear_releases_peak_buffers',
+          diagCleared.capacity <= 600 && diagCleared.count === 600,
+          JSON.stringify(diagCleared));
+      } catch (err) {
+        results.total++;
+        results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+      }
+      document.getElementById('bp18-splat-results').textContent = JSON.stringify(results);
+    }
+
+    run();
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__bp18_splat_runner.html",
+        {"/__bp18_splat_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=8000,
+    )
+    payload = _extract_pre_json(dom, "bp18-splat-results")
+    assert payload["failures"] == [], f"BP-18 splat worker V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 4

@@ -57,6 +57,8 @@ import {
   installDeskWindow3DBridge,
   disposeDeskWindow3D,
 } from './deskWindowParallax.js';
+import { disposePostFx } from './postfx.js';
+import { clearGaussianSplat } from './gaussianSplat.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
@@ -97,6 +99,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('pagehide', disposeSleepSanctuary, false);
   window.addEventListener('pagehide', disposeRealityLock, false);
   window.addEventListener('pagehide', disposeDeskWindow3D, false);
+  window.addEventListener('pagehide', disposePostFx, false);
+  window.addEventListener('pagehide', clearGaussianSplat, false);
 }
 
 // Signal native Android WebView bridge readiness BEFORE starting loop & async asset loads

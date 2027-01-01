@@ -112,13 +112,13 @@ def resolve_mocap_paths(
     }
 
 REQUIRED_PACKAGES = [
-    ("numpy", "numpy", False),
-    ("scipy", "scipy", False),
-    ("PIL", "Pillow", False),
-    ("cv2", "opencv-python", False),
-    ("av", "av", False),
+    ("numpy", "numpy==2.5.4", False),
+    ("scipy", "scipy==1.18.1", False),
+    ("PIL", "Pillow==13.0.0", False),
+    ("cv2", "opencv-python==5.1.0.95", False),
+    ("av", "av==19.0.2", False),
     ("onnxruntime", "onnxruntime-gpu==1.23.2", True),  # CUDA 12 + cuDNN 9 wheel matching torch cu128
-    ("rtmlib", "rtmlib", True),  # --no-deps to protect onnxruntime-gpu!
+    ("rtmlib", "rtmlib==0.0.16", True),  # --no-deps to protect onnxruntime-gpu!
 ]
 
 

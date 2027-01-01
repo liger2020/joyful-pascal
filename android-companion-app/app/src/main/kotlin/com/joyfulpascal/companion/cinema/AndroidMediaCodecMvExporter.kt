@@ -7,6 +7,11 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Build
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 /**
  * Round 3 (#11 / U16): Android hardware MediaCodec + MediaMuxer MP4 exporter
@@ -106,6 +111,25 @@ object SystemMediaCodecCapabilityProbe : MediaCodecCapabilityProbe {
   }
 }
 
+internal data class YuvPlaneTarget(
+  val buffer: ByteBuffer,
+  val rowStride: Int,
+  val pixelStride: Int
+)
+
+internal data class CodecDrainResult(
+  val trackIndex: Int,
+  val muxerStarted: Boolean,
+  val sawEos: Boolean
+)
+
+internal interface CodecDrainPort {
+  fun dequeueOutputBuffer(bufInfo: MediaCodec.BufferInfo, timeoutUs: Long): Int
+  fun addTrackAndStart(): Int
+  fun writeSampleIfAvailable(outIdx: Int, trackIndex: Int, bufInfo: MediaCodec.BufferInfo)
+  fun releaseOutputBuffer(outIdx: Int)
+}
+
 class AndroidMediaCodecMvExporter(
   private val probe: MediaCodecCapabilityProbe = SystemMediaCodecCapabilityProbe
 ) {
@@ -179,7 +203,7 @@ class AndroidMediaCodecMvExporter(
     val safe = config.sanitized()
     val plan = resolveEncoderPlan(safe)
     outputFile.parentFile?.mkdirs()
-    val tmpFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
+    val tmpFile = File(outputFile.parentFile, "${outputFile.name}.${UUID.randomUUID().toString().take(8)}.tmp")
 
     var codec: MediaCodec? = null
     var muxer: MediaMuxer? = null
@@ -213,6 +237,7 @@ class AndroidMediaCodecMvExporter(
 
       val bufInfo = MediaCodec.BufferInfo()
       val frameDurationUs = 1_000_000L / safe.fps.toLong()
+      val bytesPerSample = if (useP010) 2 else 1
       for (i in 0 until frameCount) {
         val yuv = frameYuvProvider(i) ?: break
         val (inIdx, nextTrack, nextStarted) = acquireInputBufferOrDrain(
@@ -221,16 +246,19 @@ class AndroidMediaCodecMvExporter(
         trackIndex = nextTrack
         muxerStarted = nextStarted
         if (inIdx < 0) throw IllegalStateException("MediaCodec input buffer timed out at frame $i")
-        val inBuf = activeCodec.getInputBuffer(inIdx)
-          ?: throw IllegalStateException("MediaCodec returned null input buffer at frame $i")
-        inBuf.clear()
-        val copyLen = minOf(yuv.size, inBuf.remaining())
-        inBuf.put(yuv, 0, copyLen)
-        activeCodec.queueInputBuffer(inIdx, 0, copyLen, i * frameDurationUs, 0)
+        val queuedBytes = writeYuvFrameToCodecInput(
+          codec = activeCodec,
+          inIdx = inIdx,
+          yuv = yuv,
+          width = safe.width,
+          height = safe.height,
+          bytesPerSample = bytesPerSample
+        )
+        activeCodec.queueInputBuffer(inIdx, 0, queuedBytes, i * frameDurationUs, 0)
 
-        drainCodec(activeCodec, activeMuxer, bufInfo, trackIndex, muxerStarted, drainUntilEos = false).also { (t, s) ->
-          trackIndex = t
-          muxerStarted = s
+        drainCodec(activeCodec, activeMuxer, bufInfo, trackIndex, muxerStarted, drainUntilEos = false).also { res ->
+          trackIndex = res.trackIndex
+          muxerStarted = res.muxerStarted
         }
       }
 
@@ -241,7 +269,12 @@ class AndroidMediaCodecMvExporter(
       muxerStarted = sAfter
       if (eosIdx < 0) throw IllegalStateException("MediaCodec EOS input buffer timed out")
       activeCodec.queueInputBuffer(eosIdx, 0, 0, frameCount * frameDurationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-      drainCodec(activeCodec, activeMuxer, bufInfo, trackIndex, muxerStarted, drainUntilEos = true)
+      val eosDrain = drainCodec(activeCodec, activeMuxer, bufInfo, trackIndex, muxerStarted, drainUntilEos = true)
+      trackIndex = eosDrain.trackIndex
+      muxerStarted = eosDrain.muxerStarted
+      if (!eosDrain.sawEos) {
+        throw IllegalStateException("MediaCodec timed out waiting for END_OF_STREAM before finalizing MP4.")
+      }
 
       // Finalize encoder & MP4 moov box BEFORE promoting tmpFile -> outputFile!
       activeCodec.stop()
@@ -253,13 +286,7 @@ class AndroidMediaCodecMvExporter(
       muxer = null
       muxerStarted = false
 
-      if (!tmpFile.exists() || tmpFile.length() <= 0L) {
-        throw IllegalStateException("Finalized MP4 temp file is missing or empty.")
-      }
-      if (outputFile.exists()) outputFile.delete()
-      if (!tmpFile.renameTo(outputFile)) {
-        throw IllegalStateException("Failed atomic promotion of MP4 temp file to ${outputFile.absolutePath}")
-      }
+      promoteTempFileAtomically(tmpFile, outputFile)
       plan
     }.also { result ->
       runCatching { codec?.stop() }
@@ -268,6 +295,44 @@ class AndroidMediaCodecMvExporter(
       runCatching { muxer?.release() }
       if (result.isFailure) tmpFile.delete()
     }
+  }
+
+  private fun writeYuvFrameToCodecInput(
+    codec: MediaCodec,
+    inIdx: Int,
+    yuv: ByteArray,
+    width: Int,
+    height: Int,
+    bytesPerSample: Int
+  ): Int {
+    // Honor hardware encoder rowStride / pixelStride via getInputImage(inIdx) for
+    // COLOR_FormatYUV420Flexible and COLOR_FormatYUVP010. Never call getInputBuffer()
+    // after getInputImage() as MediaCodec invalidates the Image on buffer retrieval.
+    val inputImage = runCatching { codec.getInputImage(inIdx) }.getOrNull()
+    if (inputImage != null) {
+      try {
+        val planeTargets = inputImage.planes.map { p ->
+          YuvPlaneTarget(
+            buffer = p.buffer,
+            rowStride = p.rowStride,
+            pixelStride = p.pixelStride
+          )
+        }
+        return copyPackedYuvToPlanes(
+          yuv = yuv,
+          width = width,
+          height = height,
+          planes = planeTargets,
+          bytesPerSample = bytesPerSample
+        )
+      } catch (e: Throwable) {
+        runCatching { inputImage.close() }
+        throw e
+      }
+    }
+    val inBuf = codec.getInputBuffer(inIdx)
+      ?: throw IllegalStateException("MediaCodec returned null input buffer at index $inIdx")
+    return copyPackedYuvToFlatBuffer(yuv, inBuf)
   }
 
   private fun acquireInputBufferOrDrain(
@@ -279,13 +344,13 @@ class AndroidMediaCodecMvExporter(
   ): Triple<Int, Int, Boolean> {
     var track = initialTrack
     var started = initialStarted
-    val deadlineNs = System.nanoTime() + 5_000_000_000L
+    val deadlineNs = System.nanoTime() + DEFAULT_CODEC_TIMEOUT_NS
     while (System.nanoTime() < deadlineNs) {
       val idx = codec.dequeueInputBuffer(10_000L)
       if (idx >= 0) return Triple(idx, track, started)
-      drainCodec(codec, muxer, bufInfo, track, started, drainUntilEos = false).also { (t, s) ->
-        track = t
-        started = s
+      drainCodec(codec, muxer, bufInfo, track, started, drainUntilEos = false).also { res ->
+        track = res.trackIndex
+        started = res.muxerStarted
       }
     }
     return Triple(-1, track, started)
@@ -298,32 +363,38 @@ class AndroidMediaCodecMvExporter(
     initialTrack: Int,
     initialStarted: Boolean,
     drainUntilEos: Boolean
-  ): Pair<Int, Boolean> {
-    var track = initialTrack
-    var started = initialStarted
-    val deadlineNs = System.nanoTime() + 5_000_000_000L
-    while (System.nanoTime() < deadlineNs) {
-      val outIdx = codec.dequeueOutputBuffer(bufInfo, if (drainUntilEos) 10_000L else 0L)
-      if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
-        if (!drainUntilEos) break
-      } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-        if (!started) {
-          track = muxer.addTrack(codec.outputFormat)
-          muxer.start()
-          started = true
-        }
-      } else if (outIdx >= 0) {
+  ): CodecDrainResult {
+    val port = object : CodecDrainPort {
+      override fun dequeueOutputBuffer(bufInfo: MediaCodec.BufferInfo, timeoutUs: Long): Int =
+        codec.dequeueOutputBuffer(bufInfo, timeoutUs)
+
+      override fun addTrackAndStart(): Int {
+        val t = muxer.addTrack(codec.outputFormat)
+        muxer.start()
+        return t
+      }
+
+      override fun writeSampleIfAvailable(outIdx: Int, trackIndex: Int, bufInfo: MediaCodec.BufferInfo) {
         val outBuf = codec.getOutputBuffer(outIdx)
-        if (outBuf != null && bufInfo.size > 0 && started && (bufInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+        if (outBuf != null && bufInfo.size > 0 && (bufInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
           outBuf.position(bufInfo.offset)
           outBuf.limit(bufInfo.offset + bufInfo.size)
-          muxer.writeSampleData(track, outBuf, bufInfo)
+          muxer.writeSampleData(trackIndex, outBuf, bufInfo)
         }
+      }
+
+      override fun releaseOutputBuffer(outIdx: Int) {
         codec.releaseOutputBuffer(outIdx, false)
-        if ((bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
       }
     }
-    return track to started
+    return drainCodecWithPort(
+      port = port,
+      bufInfo = bufInfo,
+      initialTrack = initialTrack,
+      initialStarted = initialStarted,
+      drainUntilEos = drainUntilEos,
+      timeoutNs = DEFAULT_CODEC_TIMEOUT_NS
+    )
   }
 
   companion object {
@@ -340,5 +411,205 @@ class AndroidMediaCodecMvExporter(
     const val AV1_MAIN10_HDR10 = 4096
     const val HEVC_MAIN10 = 2
     const val HEVC_MAIN10_HDR10 = 4096
+    internal const val DEFAULT_CODEC_TIMEOUT_NS = 5_000_000_000L
+
+    /**
+     * Atomically promotes a finalized temp MP4 into [outputFile] without deleting [outputFile]
+     * beforehand, so a missing/empty temp file or move failure never destroys an existing export.
+     */
+    internal fun promoteTempFileAtomically(tmpFile: File, outputFile: File) {
+      if (!tmpFile.exists() || tmpFile.length() <= 0L) {
+        throw IllegalStateException("Finalized MP4 temp file is missing or empty.")
+      }
+      try {
+        Files.move(
+          tmpFile.toPath(),
+          outputFile.toPath(),
+          StandardCopyOption.REPLACE_EXISTING,
+          StandardCopyOption.ATOMIC_MOVE
+        )
+      } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(
+          tmpFile.toPath(),
+          outputFile.toPath(),
+          StandardCopyOption.REPLACE_EXISTING
+        )
+      }
+    }
+
+    internal fun copyPackedYuvToFlatBuffer(yuv: ByteArray, inBuf: ByteBuffer): Int {
+      inBuf.clear()
+      val copyLen = minOf(yuv.size, inBuf.remaining())
+      inBuf.put(yuv, 0, copyLen)
+      return copyLen
+    }
+
+    /**
+     * Copies packed YUV 4:2:0 (8-bit I420 when [bytesPerSample] == 1, or 16-bit/P010 when
+     * [bytesPerSample] == 2) into hardware encoder [YuvPlaneTarget] planes honoring each plane's
+     * exact `rowStride` and `pixelStride` (covering padded rows, planar I420, and semi-planar NV12/P010).
+     */
+    internal fun copyPackedYuvToPlanes(
+      yuv: ByteArray,
+      width: Int,
+      height: Int,
+      planes: List<YuvPlaneTarget>,
+      bytesPerSample: Int = 1
+    ): Int {
+      require(width > 0 && height > 0 && (width and 1) == 0 && (height and 1) == 0) {
+        "YUV420 dimensions must be positive even integers (got ${width}x${height})."
+      }
+      require(bytesPerSample == 1 || bytesPerSample == 2) {
+        "Unsupported bytesPerSample=$bytesPerSample"
+      }
+      require(planes.size >= 2) {
+        "Expected at least 2 YUV planes, got ${planes.size}."
+      }
+
+      val cw = width / 2
+      val ch = height / 2
+      val yPlaneBytes = width * height * bytesPerSample
+      val chromaPlaneBytes = cw * ch * bytesPerSample
+      val expectedPackedBytes = yPlaneBytes + 2 * chromaPlaneBytes
+      require(yuv.size >= expectedPackedBytes) {
+        "Packed YUV buffer too small (${yuv.size} < $expectedPackedBytes for ${width}x${height}x${bytesPerSample}B)."
+      }
+
+      // Plane 0: Y luma
+      copySinglePlane(
+        src = yuv,
+        srcOffset = 0,
+        planeWidth = width,
+        planeHeight = height,
+        bytesPerSample = bytesPerSample,
+        target = planes[0]
+      )
+
+      if (planes.size >= 3) {
+        // 3-plane Image (planar pixelStride == bytesPerSample OR semi-planar NV12/P010 pixelStride == 2 * bytesPerSample)
+        copySinglePlane(
+          src = yuv,
+          srcOffset = yPlaneBytes,
+          planeWidth = cw,
+          planeHeight = ch,
+          bytesPerSample = bytesPerSample,
+          target = planes[1]
+        )
+        copySinglePlane(
+          src = yuv,
+          srcOffset = yPlaneBytes + chromaPlaneBytes,
+          planeWidth = cw,
+          planeHeight = ch,
+          bytesPerSample = bytesPerSample,
+          target = planes[2]
+        )
+      } else {
+        // 2-plane semi-planar Image (e.g., P010: plane 0 = Y, plane 1 = interleaved U/V)
+        val uvTarget = planes[1]
+        val uvBuf = uvTarget.buffer
+        val rowStride = uvTarget.rowStride
+        val pairStride = maxOf(uvTarget.pixelStride, bytesPerSample * 2)
+        val uBase = yPlaneBytes
+        val vBase = yPlaneBytes + chromaPlaneBytes
+        for (row in 0 until ch) {
+          val dstRowOff = row * rowStride
+          val srcRowOff = row * cw * bytesPerSample
+          for (col in 0 until cw) {
+            val dstOff = dstRowOff + col * pairStride
+            val srcColOff = srcRowOff + col * bytesPerSample
+            for (b in 0 until bytesPerSample) {
+              if (dstOff + b < uvBuf.capacity()) {
+                uvBuf.put(dstOff + b, yuv[uBase + srcColOff + b])
+              }
+              if (dstOff + bytesPerSample + b < uvBuf.capacity()) {
+                uvBuf.put(dstOff + bytesPerSample + b, yuv[vBase + srcColOff + b])
+              }
+            }
+          }
+        }
+      }
+      return expectedPackedBytes
+    }
+
+    private fun copySinglePlane(
+      src: ByteArray,
+      srcOffset: Int,
+      planeWidth: Int,
+      planeHeight: Int,
+      bytesPerSample: Int,
+      target: YuvPlaneTarget
+    ) {
+      val buf = target.buffer
+      val rowStride = target.rowStride
+      val pixelStride = target.pixelStride
+      val rowBytes = planeWidth * bytesPerSample
+      if (pixelStride == bytesPerSample) {
+        if (rowStride == rowBytes && rowBytes * planeHeight <= buf.capacity()) {
+          buf.position(0)
+          buf.put(src, srcOffset, rowBytes * planeHeight)
+        } else {
+          for (row in 0 until planeHeight) {
+            val dstOff = row * rowStride
+            if (dstOff + rowBytes <= buf.capacity()) {
+              buf.position(dstOff)
+              buf.put(src, srcOffset + row * rowBytes, rowBytes)
+            }
+          }
+        }
+      } else {
+        for (row in 0 until planeHeight) {
+          val dstRowOff = row * rowStride
+          val srcRowOff = srcOffset + row * rowBytes
+          for (col in 0 until planeWidth) {
+            val dstOff = dstRowOff + col * pixelStride
+            val srcColOff = srcRowOff + col * bytesPerSample
+            for (b in 0 until bytesPerSample) {
+              if (dstOff + b < buf.capacity()) {
+                buf.put(dstOff + b, src[srcColOff + b])
+              }
+            }
+          }
+        }
+      }
+    }
+
+    internal fun drainCodecWithPort(
+      port: CodecDrainPort,
+      bufInfo: MediaCodec.BufferInfo,
+      initialTrack: Int,
+      initialStarted: Boolean,
+      drainUntilEos: Boolean,
+      timeoutNs: Long = DEFAULT_CODEC_TIMEOUT_NS,
+      onEosRequiredFailure: Boolean = false
+    ): CodecDrainResult {
+      var track = initialTrack
+      var started = initialStarted
+      var sawEos = false
+      val deadlineNs = System.nanoTime() + timeoutNs.coerceAtLeast(1L)
+      while (System.nanoTime() < deadlineNs) {
+        val outIdx = port.dequeueOutputBuffer(bufInfo, if (drainUntilEos) 10_000L else 0L)
+        if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+          if (!drainUntilEos) break
+        } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+          if (!started) {
+            track = port.addTrackAndStart()
+            started = true
+          }
+        } else if (outIdx >= 0) {
+          if (started) {
+            port.writeSampleIfAvailable(outIdx, track, bufInfo)
+          }
+          port.releaseOutputBuffer(outIdx)
+          if ((bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+            sawEos = true
+            break
+          }
+        }
+      }
+      if (onEosRequiredFailure && drainUntilEos && !sawEos) {
+        throw IllegalStateException("MediaCodec timed out waiting for END_OF_STREAM before finalizing MP4.")
+      }
+      return CodecDrainResult(trackIndex = track, muxerStarted = started, sawEos = sawEos)
+    }
   }
 }

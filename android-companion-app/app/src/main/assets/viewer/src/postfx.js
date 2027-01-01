@@ -266,10 +266,38 @@ function disposeTargets() {
       postFxState[key] = null;
     }
   }
+}
+
+/**
+ * Releases all Dual-Kawase PostFX GPU resources (render targets, fullscreen quad, shader materials,
+ * and dummy depth texture) cleanly on page teardown.
+ */
+export function disposePostFx() {
+  disposeTargets();
   if (postFxState.dummyDepthTex) {
     postFxState.dummyDepthTex.dispose();
     postFxState.dummyDepthTex = null;
   }
+  if (postFxState.quadGeo) {
+    postFxState.quadGeo.dispose();
+    postFxState.quadGeo = null;
+  }
+  for (const matKey of ['prefilterMat', 'downMat', 'upMat', 'compositeMat']) {
+    if (postFxState[matKey]) {
+      postFxState[matKey].dispose();
+      postFxState[matKey] = null;
+    }
+  }
+  postFxState.prefilterScene = null;
+  postFxState.downScene = null;
+  postFxState.upScene = null;
+  postFxState.compositeScene = null;
+  postFxState.orthoCam = null;
+  postFxState.initialized = false;
+  postFxState.supported = false;
+  postFxState.failed = false;
+  postFxState.width = 0;
+  postFxState.height = 0;
 }
 
 function allocateTargets(renderer, width, height) {
@@ -401,9 +429,10 @@ function ensureInitialized(renderer) {
     return true;
   } catch (err) {
     console.warn('[PostFX] HalfFloat Dual-Kawase initialization failed, falling back to direct render:', err);
+    disposePostFx();
+    postFxState.initialized = true;
     postFxState.failed = true;
     postFxState.supported = false;
-    disposeTargets();
     return false;
   }
 }
@@ -572,9 +601,10 @@ export function renderSceneWithPostFx(renderer, scene, camera) {
     return true;
   } catch (err) {
     console.warn('[PostFX] Runtime error during Dual-Kawase bloom, disabling PostFX:', err);
+    disposePostFx();
+    postFxState.initialized = true;
     postFxState.failed = true;
     postFxState.supported = false;
-    disposeTargets();
     renderer.setRenderTarget(prevTarget);
     renderer.toneMapping = prevToneMapping;
     renderer.toneMappingExposure = prevExposure;
@@ -592,11 +622,20 @@ export function renderSceneWithPostFx(renderer, scene, camera) {
  * Exposes read-only diagnostic metadata for WebGL2 verification tests.
  */
 export function getPostFxDiagnostics() {
+  const tArDepthVal =
+    postFxState.compositeMat &&
+    postFxState.compositeMat.uniforms &&
+    postFxState.compositeMat.uniforms.tArDepth
+      ? postFxState.compositeMat.uniforms.tArDepth.value
+      : null;
   return {
     initialized: postFxState.initialized,
     supported: postFxState.supported,
     failed: postFxState.failed,
     width: postFxState.width,
     height: postFxState.height,
+    hasDummyDepthTex: Boolean(postFxState.dummyDepthTex),
+    arDepthUniformNonNull: tArDepthVal != null,
+    arDepthUniformIsDummy: Boolean(postFxState.dummyDepthTex && tArDepthVal === postFxState.dummyDepthTex),
   };
 }

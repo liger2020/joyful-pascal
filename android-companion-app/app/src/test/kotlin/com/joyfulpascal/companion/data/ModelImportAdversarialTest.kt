@@ -23,8 +23,32 @@ class ModelImportAdversarialTest {
 
   companion object {
     private const val GLTF_MAGIC_LE = 0x46546C67 // "glTF" in ASCII, little-endian uint32
+    private const val GLB_VERSION = 2
+    private const val GLB_CHUNK_JSON = 0x4E4F534A
+    private const val GLB_CHUNK_BIN = 0x004E4942
     private const val MAX_MODEL_SIZE_BYTES = DataRepository.MAX_MODEL_BYTES // 100MB maximum
     private val GLTF_MAGIC_BYTES = byteArrayOf('g'.code.toByte(), 'l'.code.toByte(), 'T'.code.toByte(), 'F'.code.toByte())
+
+    private fun buildValidGlbPrefix(totalLength: Long, includeBinChunk: Boolean): ByteArray {
+      val jsonRaw = """{"asset":{"version":"2.0"}}""".toByteArray(Charsets.UTF_8)
+      val jsonPad = (4 - (jsonRaw.size % 4)) % 4
+      val jsonChunkLen = jsonRaw.size + jsonPad
+      val prefixSize = 12 + 8 + jsonChunkLen + if (includeBinChunk) 8 else 0
+      val buf = ByteBuffer.allocate(prefixSize).order(ByteOrder.LITTLE_ENDIAN)
+      buf.putInt(GLTF_MAGIC_LE)
+      buf.putInt(GLB_VERSION)
+      buf.putInt(totalLength.toInt())
+      buf.putInt(jsonChunkLen)
+      buf.putInt(GLB_CHUNK_JSON)
+      buf.put(jsonRaw)
+      repeat(jsonPad) { buf.put(0x20.toByte()) }
+      if (includeBinChunk) {
+        val binLen = (totalLength - prefixSize).toInt()
+        buf.putInt(binLen)
+        buf.putInt(GLB_CHUNK_BIN)
+      }
+      return buf.array()
+    }
   }
 
   @Test
@@ -74,30 +98,33 @@ class ModelImportAdversarialTest {
 
   @Test
   fun testValidGltfHeaderAccepted() {
-    // 4-byte minimal valid magic
-    val minimal = ByteArrayInputStream(GLTF_MAGIC_BYTES)
-    val (accepted, size) = DataRepository.validateModelStream(minimal)
-    assertTrue("Minimal 4-byte glTF header must be accepted", accepted)
-    assertEquals(4L, size)
+    // Minimal structurally valid GLB 2.0 (12B header + 8B JSON chunk header + 28B JSON)
+    val minimalBytes = buildValidGlbPrefix(totalLength = 48L, includeBinChunk = false)
+    val (accepted, size) = DataRepository.validateModelStream(ByteArrayInputStream(minimalBytes))
+    assertTrue("Minimal valid GLB 2.0 must be accepted", accepted)
+    assertEquals(minimalBytes.size.toLong(), size)
 
-    // glTF header + arbitrary payload
-    val withPayload = GLTF_MAGIC_BYTES + ByteArray(1024)
+    // Valid GLB 2.0 with 1024-byte BIN chunk
+    val binLen = 1024
+    val totalWithBin = 48L + 8L + binLen
+    val withPayload = buildValidGlbPrefix(totalLength = totalWithBin, includeBinChunk = true) + ByteArray(binLen)
     val (acceptedPayload, payloadSize) = DataRepository.validateModelStream(ByteArrayInputStream(withPayload))
-    assertTrue("glTF header with payload must be accepted", acceptedPayload)
-    assertEquals(1028L, payloadSize)
+    assertTrue("Valid GLB 2.0 with BIN payload must be accepted", acceptedPayload)
+    assertEquals(totalWithBin, payloadSize)
   }
 
   @Test
   fun testExact100MbBoundaryAccepted() {
-    // Synthetic stream that yields exactly 100MB: 4 bytes magic + 104,857,596 bytes
+    // Synthetic valid GLB 2.0 stream that yields exactly 100MB (104,857,600 bytes)
+    val prefix = buildValidGlbPrefix(totalLength = MAX_MODEL_SIZE_BYTES, includeBinChunk = true)
     val stream = object : InputStream() {
       private var position = 0L
       private val totalLength = MAX_MODEL_SIZE_BYTES
 
       override fun read(): Int {
         if (position >= totalLength) return -1
-        val b = if (position < 4) {
-          GLTF_MAGIC_BYTES[position.toInt()].toInt() and 0xFF
+        val b = if (position < prefix.size) {
+          prefix[position.toInt()].toInt() and 0xFF
         } else {
           0
         }
@@ -109,8 +136,8 @@ class ModelImportAdversarialTest {
         if (position >= totalLength) return -1
         val available = (totalLength - position).coerceAtMost(len.toLong()).toInt()
         var written = 0
-        while (written < available && position < 4) {
-          b[off + written] = GLTF_MAGIC_BYTES[position.toInt()]
+        while (written < available && position < prefix.size) {
+          b[off + written] = prefix[position.toInt()]
           position++
           written++
         }
@@ -131,15 +158,16 @@ class ModelImportAdversarialTest {
 
   @Test
   fun testOversized100MbPlusOneByteRejected() {
-    // Synthetic stream that yields 100MB + 1 byte (104,857,601 bytes)
+    // Synthetic stream that declares valid 100MB GLB header but streams 100MB + 1 byte (104,857,601 bytes)
+    val prefix = buildValidGlbPrefix(totalLength = MAX_MODEL_SIZE_BYTES, includeBinChunk = true)
     val stream = object : InputStream() {
       private var position = 0L
       private val totalLength = MAX_MODEL_SIZE_BYTES + 1L
 
       override fun read(): Int {
         if (position >= totalLength) return -1
-        val b = if (position < 4) {
-          GLTF_MAGIC_BYTES[position.toInt()].toInt() and 0xFF
+        val b = if (position < prefix.size) {
+          prefix[position.toInt()].toInt() and 0xFF
         } else {
           0
         }
@@ -151,8 +179,8 @@ class ModelImportAdversarialTest {
         if (position >= totalLength) return -1
         val available = (totalLength - position).coerceAtMost(len.toLong()).toInt()
         var written = 0
-        while (written < available && position < 4) {
-          b[off + written] = GLTF_MAGIC_BYTES[position.toInt()]
+        while (written < available && position < prefix.size) {
+          b[off + written] = prefix[position.toInt()]
           position++
           written++
         }

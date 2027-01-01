@@ -12,6 +12,7 @@ namespace JoyfulPascal.Desktop.Voice
         VoiceLanguage ActiveLanguage { get; }
         string ActiveStatusDetail { get; }
         bool AutoManageEnabled { get; }
+        string ActiveKokoroAuthToken => string.Empty;
 
         void Configure(
             VoiceLanguage language,

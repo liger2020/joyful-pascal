@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -279,7 +280,7 @@ class MiyukiSingingController(
   private val onSingingStateChanged: (SingingUiState) -> Unit = {},
   private val onVisemeChanged: (String?, Float) -> Unit = { _, _ -> },
   private val onDuckSoundscape: (Boolean) -> Unit = {},
-  private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
+  private val workerDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
   private val onSpeechArticulationFrame: (SpeechArticulationFrame?) -> Unit = {},
   private val isAsmrActiveProvider: () -> Boolean = { false }
@@ -287,7 +288,10 @@ class MiyukiSingingController(
   private val _uiState = MutableStateFlow(SingingUiState())
   val uiState: StateFlow<SingingUiState> = _uiState.asStateFlow()
 
-  private var singingJob: Job? = null
+  private val singingLock = Any()
+  private var activeSingingJob: Job? = null
+  private var lastSingingJob: Job? = null
+  private val activeAudioTrack = AtomicReference<AudioTrack?>(null)
   @Volatile private var isShutdown: Boolean = false
   @Volatile private var v2Prefs: SingingV2Preferences = SingingV2Preferences().sanitized()
   @Volatile private var currentElapsedSec: Float = 0f
@@ -296,6 +300,8 @@ class MiyukiSingingController(
   private val activeGeneration = AtomicLong(0L)
   private val latestSpeechFrame = AtomicReference<SpeechArticulationFrame?>(null)
   private val speechDispatchPending = AtomicBoolean(false)
+
+  internal var onChunkLifecycleForTest: ((Long, Boolean) -> Unit)? = null
 
   fun updateV2Preferences(preferences: SingingV2Preferences) {
     v2Prefs = preferences.sanitized()
@@ -336,135 +342,155 @@ class MiyukiSingingController(
     onSingingStateChanged(initialState)
     onDuckSoundscape(true)
 
-    singingJob = scope.launch(workerDispatcher) {
-      val (pcm, v2Out) = SingingPcmSynthesizer.synthesizeSongV2Pcm16(
-        song = song,
-        preferences = prefsSnapshot,
-        sampleRate = SingingPcmSynthesizer.SAMPLE_RATE,
-        tempoScale = safeTempo
-      )
-      val channels = v2Out.channels.coerceIn(1, 2)
-      val compiledSlices = v2Out.compiledSlices
-      val chunkFrames = 1024
-      val chunkSamples = chunkFrames * channels
-      val monoScratch = ShortArray(chunkFrames)
-      var audioTrack: AudioTrack? = null
-      var lastViseme: String? = null
-      var lastLyric = ""
-      var lastVisemeEmitSec = -1f
-      var prevChunkRms = 0f
-      try {
+    synchronized(singingLock) {
+      val previousJob = lastSingingJob
+      val newJob = scope.launch(workerDispatcher) {
+        // Serialize restarts: await any prior singing AudioTrack teardown before starting a new track.
+        previousJob?.cancelAndJoin()
         if (!isActive || isShutdown || isAsmrActiveProvider() || activeGeneration.get() != gen) {
           return@launch
         }
-        audioTrack = createAudioTrackOrNull(chunkSamples * 4, channels)
-        if (audioTrack != null) {
-          runCatching { audioTrack.play() }
-        }
-        var offset = 0
-        while (isActive && !isShutdown && !isAsmrActiveProvider() && activeGeneration.get() == gen && offset < pcm.size) {
-          val len = minOf(chunkSamples, pcm.size - offset)
-          val framesInChunk = maxOf(1, len / channels)
-          val elapsedSec = (offset / channels).toFloat() / SingingPcmSynthesizer.SAMPLE_RATE.toFloat()
-          currentElapsedSec = elapsedSec
-          val scoreTimeSec = elapsedSec * safeTempo
-          val (viseme, lyric) = SingingPcmSynthesizer.resolveActiveVisemeAndLyric(song, scoreTimeSec)
-          val stateChanged = viseme != lastViseme || lyric != lastLyric
-          // Refresh active singing viseme every ~0.20s so bridge.js explicitVisemeTimer (0.35s) never expires mid-note
-          val needsVisemeKeepAlive = viseme != null && (elapsedSec - lastVisemeEmitSec) >= 0.20f
-
-          // Downmix stereo harmony to mono scratch for acoustic RMS/formant extraction (zero allocation per chunk)
-          val acousticFeat = if (channels == 1) {
-            AcousticFeatureExtractor.extractFromPcm16(pcm, offset, len, SingingPcmSynthesizer.SAMPLE_RATE)
-          } else {
-            for (f in 0 until framesInChunk) {
-              val i2 = offset + f * 2
-              val l = pcm[i2].toInt()
-              val r = if (i2 + 1 < pcm.size) pcm[i2 + 1].toInt() else l
-              monoScratch[f] = ((l + r) / 2).toShort()
-            }
-            AcousticFeatureExtractor.extractFromPcm16(monoScratch, 0, framesInChunk, SingingPcmSynthesizer.SAMPLE_RATE)
+        val (pcm, v2Out) = SingingPcmSynthesizer.synthesizeSongV2Pcm16(
+          song = song,
+          preferences = prefsSnapshot,
+          sampleRate = SingingPcmSynthesizer.SAMPLE_RATE,
+          tempoScale = safeTempo
+        )
+        val channels = v2Out.channels.coerceIn(1, 2)
+        val compiledSlices = v2Out.compiledSlices
+        val chunkFrames = 1024
+        val chunkSamples = chunkFrames * channels
+        val monoScratch = ShortArray(chunkFrames)
+        var audioTrack: AudioTrack? = null
+        var lastViseme: String? = null
+        var lastLyric = ""
+        var lastVisemeEmitSec = -1f
+        var prevChunkRms = 0f
+        onChunkLifecycleForTest?.invoke(gen, true)
+        try {
+          if (!isActive || isShutdown || isAsmrActiveProvider() || activeGeneration.get() != gen) {
+            return@launch
           }
-          val acousticFrame = AcousticFeatureExtractor.evaluateFrameFromAcoustics(acousticFeat, prevChunkRms, "happy")
-          prevChunkRms = acousticFeat.rms
-          val singingArtFrame = buildSingingArticulationFrameV2(
-            song = song,
-            elapsedSec = elapsedSec,
-            scoreTimeSec = scoreTimeSec,
-            compiledSlices = compiledSlices,
-            vibratoDepthCents = prefsSnapshot.vibratoDepthCents,
-            timbrePreset = prefsSnapshot.timbrePreset,
-            acousticFrame = acousticFrame
-          )
-
-          // Coalesced non-blocking speech articulation dispatch so audioTrack.write never stalls on Main thread
-          latestSpeechFrame.set(singingArtFrame)
-          if (speechDispatchPending.compareAndSet(false, true)) {
-            scope.launch(mainDispatcher) {
-              speechDispatchPending.set(false)
-              val pendingFrame = latestSpeechFrame.getAndSet(null)
-              if (pendingFrame != null && !isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
-                onSpeechArticulationFrame(pendingFrame)
-              }
-            }
-          }
-
-          if (stateChanged || needsVisemeKeepAlive) {
-            lastViseme = viseme
-            lastLyric = lyric
-            lastVisemeEmitSec = elapsedSec
-            val next = SingingUiState(
-              isSinging = true,
-              activeSongId = song.songId,
-              activeSongTitle = song.title,
-              currentLyricLine = lyric,
-              activeViseme = viseme
-            )
-            if (stateChanged) {
-              _uiState.value = next
-            }
-            scope.launch(mainDispatcher) {
-              if (!isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
-                if (stateChanged) {
-                  onSingingStateChanged(next)
-                }
-                onVisemeChanged(viseme, if (viseme != null) 0.86f else 0f)
-              }
-            }
-          }
+          audioTrack = createAudioTrackOrNull(chunkSamples * 4, channels)
           if (audioTrack != null) {
-            runCatching {
-              audioTrack.write(pcm, offset, len, AudioTrack.WRITE_BLOCKING)
+            activeAudioTrack.set(audioTrack)
+            if (!isActive || isShutdown || isAsmrActiveProvider() || activeGeneration.get() != gen) {
+              activeAudioTrack.compareAndSet(audioTrack, null)
+              runCatching { audioTrack.release() }
+              audioTrack = null
+              return@launch
             }
-          } else {
-            val sleepMs = ((framesInChunk * 1000L) / SingingPcmSynthesizer.SAMPLE_RATE).coerceAtLeast(16L)
-            delay(sleepMs)
+            runCatching { audioTrack.play() }
           }
-          offset += len
-        }
-      } finally {
-        if (audioTrack != null) {
-          runCatching {
-            audioTrack.pause()
-            audioTrack.flush()
-            audioTrack.release()
+          var offset = 0
+          while (isActive && !isShutdown && !isAsmrActiveProvider() && activeGeneration.get() == gen && offset < pcm.size) {
+            val len = minOf(chunkSamples, pcm.size - offset)
+            val framesInChunk = maxOf(1, len / channels)
+            val elapsedSec = (offset / channels).toFloat() / SingingPcmSynthesizer.SAMPLE_RATE.toFloat()
+            currentElapsedSec = elapsedSec
+            val scoreTimeSec = elapsedSec * safeTempo
+            val (viseme, lyric) = SingingPcmSynthesizer.resolveActiveVisemeAndLyric(song, scoreTimeSec)
+            val stateChanged = viseme != lastViseme || lyric != lastLyric
+            // Refresh active singing viseme every ~0.20s so bridge.js explicitVisemeTimer (0.35s) never expires mid-note
+            val needsVisemeKeepAlive = viseme != null && (elapsedSec - lastVisemeEmitSec) >= 0.20f
+
+            // Downmix stereo harmony to mono scratch for acoustic RMS/formant extraction (zero allocation per chunk)
+            val acousticFeat = if (channels == 1) {
+              AcousticFeatureExtractor.extractFromPcm16(pcm, offset, len, SingingPcmSynthesizer.SAMPLE_RATE)
+            } else {
+              for (f in 0 until framesInChunk) {
+                val i2 = offset + f * 2
+                val l = pcm[i2].toInt()
+                val r = if (i2 + 1 < pcm.size) pcm[i2 + 1].toInt() else l
+                monoScratch[f] = ((l + r) / 2).toShort()
+              }
+              AcousticFeatureExtractor.extractFromPcm16(monoScratch, 0, framesInChunk, SingingPcmSynthesizer.SAMPLE_RATE)
+            }
+            val acousticFrame = AcousticFeatureExtractor.evaluateFrameFromAcoustics(acousticFeat, prevChunkRms, "happy")
+            prevChunkRms = acousticFeat.rms
+            val singingArtFrame = buildSingingArticulationFrameV2(
+              song = song,
+              elapsedSec = elapsedSec,
+              scoreTimeSec = scoreTimeSec,
+              compiledSlices = compiledSlices,
+              vibratoDepthCents = prefsSnapshot.vibratoDepthCents,
+              timbrePreset = prefsSnapshot.timbrePreset,
+              acousticFrame = acousticFrame
+            )
+
+            // Coalesced non-blocking speech articulation dispatch so audioTrack.write never stalls on Main thread
+            latestSpeechFrame.set(singingArtFrame)
+            if (speechDispatchPending.compareAndSet(false, true)) {
+              scope.launch(mainDispatcher) {
+                speechDispatchPending.set(false)
+                val pendingFrame = latestSpeechFrame.getAndSet(null)
+                if (pendingFrame != null && !isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
+                  onSpeechArticulationFrame(pendingFrame)
+                }
+              }
+            }
+
+            if (stateChanged || needsVisemeKeepAlive) {
+              lastViseme = viseme
+              lastLyric = lyric
+              lastVisemeEmitSec = elapsedSec
+              val next = SingingUiState(
+                isSinging = true,
+                activeSongId = song.songId,
+                activeSongTitle = song.title,
+                currentLyricLine = lyric,
+                activeViseme = viseme
+              )
+              if (stateChanged) {
+                _uiState.value = next
+              }
+              scope.launch(mainDispatcher) {
+                if (!isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
+                  if (stateChanged) {
+                    onSingingStateChanged(next)
+                  }
+                  onVisemeChanged(viseme, if (viseme != null) 0.86f else 0f)
+                }
+              }
+            }
+            if (audioTrack != null) {
+              runCatching {
+                audioTrack.write(pcm, offset, len, AudioTrack.WRITE_BLOCKING)
+              }
+            } else {
+              val sleepMs = ((framesInChunk * 1000L) / SingingPcmSynthesizer.SAMPLE_RATE).coerceAtLeast(16L)
+              delay(sleepMs)
+            }
+            offset += len
           }
-        }
-        // Always clean up whenever this generation still owns singing (natural end, ASMR interrupt, or error)
-        if (!isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
-          val stopped = _uiState.value.copy(isSinging = false, activeViseme = null)
-          _uiState.value = stopped
-          withContext(NonCancellable + mainDispatcher) {
-            if (!isShutdown && activeGeneration.get() == gen) {
-              latestSpeechFrame.set(null)
-              onDuckSoundscape(false)
-              onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
-              onVisemeChanged(null, 0f)
-              onSingingStateChanged(stopped)
+        } finally {
+          if (audioTrack != null) {
+            activeAudioTrack.compareAndSet(audioTrack, null)
+            runCatching {
+              audioTrack.pause()
+              audioTrack.flush()
+              audioTrack.release()
+            }
+          }
+          onChunkLifecycleForTest?.invoke(gen, false)
+          // Always clean up whenever this generation still owns singing (natural end, ASMR interrupt, or error)
+          if (!isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
+            val stopped = _uiState.value.copy(isSinging = false, activeViseme = null)
+            _uiState.value = stopped
+            withContext(NonCancellable + mainDispatcher) {
+              if (!isShutdown && activeGeneration.get() == gen) {
+                latestSpeechFrame.set(null)
+                onDuckSoundscape(false)
+                onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
+                onVisemeChanged(null, 0f)
+                onSingingStateChanged(stopped)
+              }
             }
           }
         }
       }
+      activeSingingJob = newJob
+      lastSingingJob = newJob
     }
   }
 
@@ -557,9 +583,16 @@ class MiyukiSingingController(
     val stopGen = activeGeneration.incrementAndGet()
     latestSpeechFrame.set(null)
     speechDispatchPending.set(false)
-    val wasSinging = _uiState.value.isSinging || singingJob?.isActive == true
-    singingJob?.cancel()
-    singingJob = null
+    val jobToCancel = synchronized(singingLock) {
+      val j = activeSingingJob
+      activeSingingJob = null
+      j
+    }
+    val wasSinging = _uiState.value.isSinging || jobToCancel?.isActive == true
+    jobToCancel?.cancel()
+    activeAudioTrack.get()?.let { track ->
+      runCatching { track.stop() }
+    }
     if (wasSinging) {
       val stopped = _uiState.value.copy(isSinging = false, activeViseme = null)
       _uiState.value = stopped
@@ -575,6 +608,11 @@ class MiyukiSingingController(
         }
       }
     }
+  }
+
+  internal suspend fun awaitSingingStoppedForTest() {
+    val job = synchronized(singingLock) { lastSingingJob }
+    job?.join()
   }
 
   fun shutdown() {

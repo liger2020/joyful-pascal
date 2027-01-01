@@ -576,9 +576,11 @@ export function setModularAccessory(rawSlot, idOrUrl) {
   }
 
   if (isValidModularAccessoryUrl(trimmed)) {
+    // BP-18: Persist slot binding upfront BEFORE async load so switching avatars mid-load
+    // automatically re-mounts the custom .glb accessory on the new avatar instead of dropping it.
+    _slotBindings[slot] = { kind: 'glb', value: trimmed };
     if (!viewerState.currentModelRoot) {
       // Queue until initial avatar mounts
-      _slotBindings[slot] = { kind: 'glb', value: trimmed };
       return true;
     }
     return mountCustomGlbAccessoryAsync(slot, trimmed);
@@ -659,10 +661,12 @@ export function registerWardrobeStudioHooks() {
  */
 export function getWardrobeStudioDiagnostics() {
   const activeSlotIds = {};
+  const slotBindings = {};
   let activeLayerCount = 0;
   for (const slot of VALID_LAYER_SLOTS) {
     const inst = _activeSlots[slot];
     activeSlotIds[slot] = inst ? inst.idOrUrl : 'None';
+    slotBindings[slot] = _slotBindings[slot] ? _slotBindings[slot].value : 'None';
     if (inst && inst.rootObject) activeLayerCount++;
   }
   const activeFabricProfile = getActiveFabricProfileSnapshot();
@@ -671,6 +675,7 @@ export function getWardrobeStudioDiagnostics() {
     isFabricNeutral: isNeutralFabricProfile(activeFabricProfile),
     activeLayerCount,
     activeSlotIds,
+    slotBindings,
     disposeCount: _disposeCount,
     ...getWardrobeColliderDiagnostics(),
   };

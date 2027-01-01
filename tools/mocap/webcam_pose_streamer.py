@@ -21,8 +21,10 @@ import argparse
 import json
 import math
 import os
+import signal
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -1163,6 +1165,19 @@ def _build_udp_pose_packet(
     return packet
 
 
+ALLOWED_LOOPBACK_UDP_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _validate_udp_host(udp_host: str, allow_non_loopback: bool = False) -> str:
+    clean_host = (udp_host or "127.0.0.1").strip()
+    if not allow_non_loopback and clean_host.lower() not in ALLOWED_LOOPBACK_UDP_HOSTS:
+        raise ValueError(
+            f"Refusing non-loopback UDP destination '{clean_host}'. "
+            "Pass --allow-non-loopback (or allow_non_loopback=True) to explicitly opt in."
+        )
+    return clean_host
+
+
 def run_streamer(
     source: str = "0",
     udp_host: str = "127.0.0.1",
@@ -1175,15 +1190,50 @@ def run_streamer(
     cache_dir: Optional[Path] = None,
     sleep_realtime: bool = False,
     session_token: Optional[str] = None,
+    stop_file: Optional[Path] = None,
+    stop_event: Optional[threading.Event] = None,
+    allow_non_loopback: bool = False,
 ) -> dict:
     assert_not_protected_venv()
     register_cuda_dll_paths()
+    udp_host = _validate_udp_host(udp_host, allow_non_loopback=allow_non_loopback)
 
     active_token = (
         session_token.strip()
         if session_token is not None
         else os.environ.get("MIYUKI_WEBCAM_TOKEN", "").strip()
     )
+
+    stop_file_path = Path(stop_file) if stop_file is not None else None
+    sig_stop = threading.Event()
+    prev_sigterm = None
+    installed_sigterm = False
+    if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
+        try:
+            prev_sigterm = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, lambda _signum, _frame: sig_stop.set())
+            installed_sigterm = True
+        except (ValueError, OSError):
+            installed_sigterm = False
+
+    def _should_stop() -> bool:
+        if sig_stop.is_set():
+            return True
+        if stop_event is not None and stop_event.is_set():
+            return True
+        if stop_file_path is not None and stop_file_path.exists():
+            return True
+        return False
+
+    def _sleep_remaining(rem_sec: float) -> None:
+        end_t = time.perf_counter() + rem_sec
+        while True:
+            if _should_stop():
+                return
+            left = end_t - time.perf_counter()
+            if left <= 0.0:
+                return
+            time.sleep(min(left, 0.025))
 
     retargeter = LivePoseRetargeter(mirror=mirror)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1210,6 +1260,8 @@ def run_streamer(
         if src_clean.lower() == "synthetic":
             n_frames = max_frames if max_frames > 0 else 60
             for idx in range(n_frames):
+                if _should_stop():
+                    break
                 frame_t0 = time.perf_counter()
                 t_rel = idx / max(1.0, float(fps))
                 k3, k2, sc, bb = generate_synthetic_rtmw3d_frame(idx, fps=fps, width=frame_w, height=frame_h)
@@ -1236,7 +1288,7 @@ def run_streamer(
                 if sleep_realtime:
                     rem = target_dt - (time.perf_counter() - frame_t0)
                     if rem > 0.0:
-                        time.sleep(rem)
+                        _sleep_remaining(rem)
         else:
             wb = _init_wholebody3d(device=device, cache_dir=cache_dir)
             if src_clean.isdigit():
@@ -1250,7 +1302,7 @@ def run_streamer(
                 def _frame_iter():
                     idx_cam = 0
                     cam_t0 = time.perf_counter()
-                    while max_frames <= 0 or idx_cam < max_frames:
+                    while (max_frames <= 0 or idx_cam < max_frames) and not _should_stop():
                         ok, bgr = cap.read()
                         if not ok or bgr is None:
                             break
@@ -1275,6 +1327,8 @@ def run_streamer(
                     idx_vid = 0
                     first_pts: Optional[float] = None
                     for frame in in_container.decode(v_stream):
+                        if _should_stop():
+                            break
                         if max_frames > 0 and idx_vid >= max_frames:
                             break
                         pts_sec = (
@@ -1299,6 +1353,8 @@ def run_streamer(
             has_valid_pose = False
 
             for idx, bgr, t_rel in _frame_iter():
+                if _should_stop():
+                    break
                 frame_t0 = time.perf_counter()
                 frame_h, frame_w = int(bgr.shape[0]), int(bgr.shape[1])
                 bboxes = wb.det_model(bgr)
@@ -1341,8 +1397,13 @@ def run_streamer(
                 if sleep_realtime:
                     rem = target_dt - (time.perf_counter() - frame_t0)
                     if rem > 0.0:
-                        time.sleep(rem)
+                        _sleep_remaining(rem)
     finally:
+        if installed_sigterm:
+            try:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            except (ValueError, OSError):
+                pass
         sock.close()
         if cap is not None:
             cap.release()
@@ -1351,21 +1412,31 @@ def run_streamer(
         if record_npz is not None and len(rec_k3) > 0:
             record_npz = Path(record_npz)
             record_npz.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(
-                record_npz,
-                keypoints_3d=np.stack(rec_k3, axis=0),
-                keypoints_2d=np.stack(rec_k2, axis=0),
-                scores=np.stack(rec_sc, axis=0),
-                bboxes=np.stack(rec_bb, axis=0),
-                detected_mask=np.array(rec_det, dtype=bool),
-                timestamps=np.array(rec_ts, dtype=np.float64),
-                fps=np.float64(fps),
-                native_fps=np.float64(fps),
-                target_fps=np.float64(fps),
-                first_pts_sec=np.float64(0.0),
-                rotation_deg=np.int32(applied_rotation_deg),
-                video_size=np.array([frame_w, frame_h], dtype=np.int32),
-            )
+            tmp_npz = record_npz.with_name(f"{record_npz.stem}.{os.getpid()}.tmp.npz")
+            try:
+                np.savez_compressed(
+                    tmp_npz,
+                    keypoints_3d=np.stack(rec_k3, axis=0),
+                    keypoints_2d=np.stack(rec_k2, axis=0),
+                    scores=np.stack(rec_sc, axis=0),
+                    bboxes=np.stack(rec_bb, axis=0),
+                    detected_mask=np.array(rec_det, dtype=bool),
+                    timestamps=np.array(rec_ts, dtype=np.float64),
+                    fps=np.float64(fps),
+                    native_fps=np.float64(fps),
+                    target_fps=np.float64(fps),
+                    first_pts_sec=np.float64(0.0),
+                    rotation_deg=np.int32(applied_rotation_deg),
+                    video_size=np.array([frame_w, frame_h], dtype=np.int32),
+                )
+                os.replace(tmp_npz, record_npz)
+            except Exception:
+                if tmp_npz.exists():
+                    try:
+                        tmp_npz.unlink()
+                    except OSError:
+                        pass
+                raise
 
     return {
         "source": source,
@@ -1390,6 +1461,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--device", type=str, default="cuda", choices=["cuda", "cpu"], help="Inference device.")
     parser.add_argument("--cache-dir", type=Path, default=None, help="Cached ONNX model directory.")
     parser.add_argument("--sleep-realtime", action="store_true", help="Pace video/synthetic streaming to target FPS.")
+    parser.add_argument(
+        "--stop-file",
+        type=Path,
+        default=None,
+        help="Optional sentinel file path; when created on disk, exits gracefully and flushes --record-npz.",
+    )
+    parser.add_argument(
+        "--allow-non-loopback",
+        action="store_true",
+        help="Explicitly allow non-loopback --udp-host destinations (disabled by default for security).",
+    )
     args = parser.parse_args(argv)
 
     summary = run_streamer(
@@ -1403,6 +1485,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         device=args.device,
         cache_dir=args.cache_dir,
         sleep_realtime=args.sleep_realtime,
+        stop_file=args.stop_file,
+        allow_non_loopback=args.allow_non_loopback,
     )
     print(
         f"[webcam_pose_streamer] Streamed {summary['frames_sent']} frame(s) "

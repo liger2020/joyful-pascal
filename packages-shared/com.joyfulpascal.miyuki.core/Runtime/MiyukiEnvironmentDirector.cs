@@ -197,6 +197,8 @@ namespace JoyfulPascal.Miyuki.Core
         private float _weatherTime;
         private float _rainGlassWeight;
         private readonly Dictionary<Material, Color> _baseMToonRimColors = new Dictionary<Material, Color>();
+        private readonly List<Material> _ownedRuntimeMaterials = new List<Material>(4);
+        private readonly List<Material> _destroyedRimKeysScratch = new List<Material>(8);
         private Material _runtimeParticleMat;
         private Material _runtimeAlphaParticleMat;
         private Material _panoramicSkyboxMat;
@@ -308,7 +310,10 @@ namespace JoyfulPascal.Miyuki.Core
             if (changed)
             {
                 _lookStateDirty = true;
-                ApplyLookState(_currentState);
+                if (_hasInitializedState)
+                {
+                    ApplyLookState(_currentState);
+                }
             }
         }
 
@@ -460,6 +465,16 @@ namespace JoyfulPascal.Miyuki.Core
             _baseMToonRimColors.Clear();
             _hasAppliedRimTint = false;
             _lastRimTintAvatarRoot = null;
+            for (int i = 0; i < _ownedRuntimeMaterials.Count; i++)
+            {
+                Material owned = _ownedRuntimeMaterials[i];
+                if (owned != null)
+                {
+                    if (Application.isPlaying) Destroy(owned);
+                    else DestroyImmediate(owned);
+                }
+            }
+            _ownedRuntimeMaterials.Clear();
             if (_runtimeParticleMat != null)
             {
                 if (Application.isPlaying) Destroy(_runtimeParticleMat);
@@ -480,6 +495,10 @@ namespace JoyfulPascal.Miyuki.Core
             }
             if (_deskLampSpotCookie != null)
             {
+                if (deskLampLight != null && deskLampLight.cookie == _deskLampSpotCookie)
+                {
+                    deskLampLight.cookie = null;
+                }
                 if (Application.isPlaying) Destroy(_deskLampSpotCookie);
                 else DestroyImmediate(_deskLampSpotCookie);
                 _deskLampSpotCookie = null;
@@ -1471,6 +1490,10 @@ namespace JoyfulPascal.Miyuki.Core
         private void ApplyMToonGlobalRimTint(Color rimTint)
         {
             if (avatarRoot == null) return;
+            if (_lastRimTintAvatarRoot != avatarRoot)
+            {
+                PruneDestroyedRimColorEntries();
+            }
             if (_hasAppliedRimTint && _lastRimTintAvatarRoot == avatarRoot &&
                 Mathf.Abs(_lastAppliedRimTint.r - rimTint.r) < 0.002f &&
                 Mathf.Abs(_lastAppliedRimTint.g - rimTint.g) < 0.002f &&
@@ -1747,24 +1770,24 @@ namespace JoyfulPascal.Miyuki.Core
                     if (windowSkylineMaterial == null)
                     {
                         var mr = FindChildByName(cozy, "Window_Skyline")?.GetComponent<MeshRenderer>();
-                        if (mr != null) windowSkylineMaterial = Application.isPlaying ? mr.material : mr.sharedMaterial;
+                        if (mr != null) windowSkylineMaterial = AcquireRendererMaterial(mr, 0);
                     }
                     if (windowGlassMaterial == null)
                     {
                         var mr = FindChildByName(cozy, "Window_Glass")?.GetComponent<MeshRenderer>();
-                        if (mr != null) windowGlassMaterial = Application.isPlaying ? mr.material : mr.sharedMaterial;
+                        if (mr != null) windowGlassMaterial = AcquireRendererMaterial(mr, 0);
                     }
                     if (windowLightShaftMaterial == null)
                     {
                         var mr = FindChildByName(cozy, "WindowLightShafts_Desk")?.GetComponent<MeshRenderer>();
-                        if (mr != null) windowLightShaftMaterial = Application.isPlaying ? mr.material : mr.sharedMaterial;
+                        if (mr != null) windowLightShaftMaterial = AcquireRendererMaterial(mr, 0);
                     }
                     if (fairyLightGlowMaterial == null)
                     {
                         var mr = FindChildByName(cozy, "Window_HeaderFairyLights")?.GetComponent<MeshRenderer>();
                         if (mr != null && mr.sharedMaterials != null && mr.sharedMaterials.Length > 1)
                         {
-                            fairyLightGlowMaterial = Application.isPlaying ? mr.materials[1] : mr.sharedMaterials[1];
+                            fairyLightGlowMaterial = AcquireRendererMaterial(mr, 1);
                         }
                     }
                 }
@@ -1777,8 +1800,45 @@ namespace JoyfulPascal.Miyuki.Core
             CacheBaseMToonRims();
         }
 
+        private Material AcquireRendererMaterial(MeshRenderer mr, int slotIndex)
+        {
+            if (mr == null) return null;
+            Material[] shared = mr.sharedMaterials;
+            if (shared == null || slotIndex < 0 || slotIndex >= shared.Length) return null;
+            Material sharedMat = shared[slotIndex];
+            if (!Application.isPlaying) return sharedMat;
+
+            Material[] instanced = mr.materials;
+            if (instanced == null || slotIndex >= instanced.Length) return sharedMat;
+            Material mat = instanced[slotIndex];
+            if (mat != null && mat != sharedMat && !_ownedRuntimeMaterials.Contains(mat))
+            {
+                _ownedRuntimeMaterials.Add(mat);
+            }
+            return mat;
+        }
+
+        private void PruneDestroyedRimColorEntries()
+        {
+            if (_baseMToonRimColors.Count == 0) return;
+            _destroyedRimKeysScratch.Clear();
+            foreach (var kvp in _baseMToonRimColors)
+            {
+                if (kvp.Key == null)
+                {
+                    _destroyedRimKeysScratch.Add(kvp.Key);
+                }
+            }
+            for (int i = 0; i < _destroyedRimKeysScratch.Count; i++)
+            {
+                _baseMToonRimColors.Remove(_destroyedRimKeysScratch[i]);
+            }
+            _destroyedRimKeysScratch.Clear();
+        }
+
         private void CacheBaseMToonRims()
         {
+            PruneDestroyedRimColorEntries();
             if (avatarRoot == null) return;
             Renderer[] renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
             for (int r = 0; r < renderers.Length; r++)

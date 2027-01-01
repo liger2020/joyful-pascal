@@ -1173,3 +1173,118 @@ def test_f8_longevity_stride_and_eco_tiers_v8():
     payload = _extract_pre_json(dom, "f8-results")
     assert payload["failures"] == [], f"F8 Longevity Engine V8 checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 12
+
+
+def test_v8_bp11_postfx_dummy_depth_survives_init_resize_and_pagehide_disposes() -> None:
+    """BP-11 regression: dummyDepthTex must NOT be disposed on init/resize, tArDepth must stay
+    non-null on non-AR frames, and window pagehide must invoke disposePostFx and clearGaussianSplat."""
+    main_src = (SRC_DIR / "main.js").read_text(encoding="utf-8")
+    assert "window.addEventListener('pagehide', disposePostFx" in main_src
+    assert "window.addEventListener('pagehide', clearGaussianSplat" in main_src
+
+    index_html = (VIEWER_DIR / "index.html").read_text(encoding="utf-8")
+    stub_js = """
+    window.__pageErrors = [];
+    window.addEventListener('error', (e) => window.__pageErrors.push(String(e.message || e)));
+    window.addEventListener('unhandledrejection', (e) => window.__pageErrors.push(String(e.reason || e)));
+    window.AndroidBridge = {
+      onBridgeReady() {}, onModelLoaded() {}, onModelError() {},
+      onAvatarTouched() {}, onVrmaDanceStateChanged() {}, onVrmaDanceError() {}, onSnapshotCaptured() {}
+    };
+"""
+    probe_js = """
+    import { sceneContext } from './src/scene.js';
+    import { viewerState } from './src/state.js';
+    import { renderSceneWithPostFx, resizePostFx, getPostFxDiagnostics } from './src/postfx.js';
+
+    async function runBp11Probe() {
+      const checks = {};
+      const outEl = document.getElementById('bp11-results');
+      const flush = (extra = {}) => {
+        outEl.textContent = JSON.stringify({ checks, pageErrors: window.__pageErrors, ...extra });
+      };
+      try {
+        for (let i = 0; i < 40 && (!sceneContext.renderer || !window.CompanionBridge); i++) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        const { renderer, scene, camera } = sceneContext;
+        const gl = renderer ? renderer.getContext() : null;
+
+        // 1. Frame 1 non-AR render: dummyDepthTex must survive ensureInitialized -> allocateTargets!
+        viewerState.arDepthOcclusion = { enabled: false, texture: null };
+        const ranFrame1 = renderSceneWithPostFx(renderer, scene, camera);
+        const diag1 = getPostFxDiagnostics();
+        const glErr1 = gl ? gl.getError() : -1;
+        checks.ranFrame1 = ranFrame1 === true;
+        checks.frame1HasDummyDepthTex = diag1.hasDummyDepthTex === true;
+        checks.frame1ArDepthNonNull = diag1.arDepthUniformNonNull === true;
+        checks.frame1ArDepthIsDummy = diag1.arDepthUniformIsDummy === true;
+        checks.frame1GlError = glErr1;
+
+        // 2. Resize viewport & render frame 2: dummyDepthTex must remain valid/undisposed across resize!
+        const nextW = diag1.width === 640 ? 800 : 640;
+        const nextH = diag1.height === 360 ? 450 : 360;
+        renderer.setSize(nextW, nextH, false);
+        resizePostFx();
+        const diagAfterResize = getPostFxDiagnostics();
+        const ranFrame2 = renderSceneWithPostFx(renderer, scene, camera);
+        const diag2 = getPostFxDiagnostics();
+        const glErr2 = gl ? gl.getError() : -1;
+        checks.resizePreservesDummyDepthTex = diagAfterResize.hasDummyDepthTex === true;
+        checks.ranFrame2 = ranFrame2 === true;
+        checks.frame2HasDummyDepthTex = diag2.hasDummyDepthTex === true;
+        checks.frame2ArDepthNonNull = diag2.arDepthUniformNonNull === true;
+        checks.frame2ArDepthIsDummy = diag2.arDepthUniformIsDummy === true;
+        checks.frame2GlError = glErr2;
+
+        // 3. pagehide event must trigger both disposePostFx() and clearGaussianSplat()
+        const splatTokenBefore = viewerState.gaussianSplatLoadToken || 0;
+        window.dispatchEvent(new Event('pagehide'));
+        const diagAfterHide = getPostFxDiagnostics();
+        const splatTokenAfter = viewerState.gaussianSplatLoadToken || 0;
+        checks.pagehideDisposedPostFx =
+          diagAfterHide.initialized === false &&
+          diagAfterHide.supported === false &&
+          diagAfterHide.hasDummyDepthTex === false &&
+          diagAfterHide.arDepthUniformNonNull === false;
+        checks.pagehideClearedGaussianSplat = splatTokenAfter > splatTokenBefore;
+        flush();
+      } catch (err) {
+        flush({ probeError: String(err && err.stack ? err.stack : err) });
+      }
+    }
+
+    if (document.readyState === 'complete') {
+      runBp11Probe();
+    } else {
+      window.addEventListener('load', runBp11Probe);
+    }
+"""
+    test_html = index_html.replace(
+        "</head>", '  <script src="/__bp11_stub.js"></script>\n</head>'
+    ).replace(
+        "</body>", '  <pre id="bp11-results"></pre>\n  <script type="module" src="/__bp11_probe.js"></script>\n</body>'
+    )
+    dom = _run_headless_dom(
+        "/__bp11_test.html",
+        {
+            "/__bp11_test.html": test_html.encode("utf-8"),
+            "/__bp11_stub.js": stub_js.encode("utf-8"),
+            "/__bp11_probe.js": probe_js.encode("utf-8"),
+        },
+        virtual_time_budget_ms=6000,
+    )
+    out = _extract_pre_json(dom, "bp11-results")
+    assert out.get("probeError") is None, f"BP-11 probe threw: {out}"
+    assert out["pageErrors"] == [], f"Unexpected page errors: {out['pageErrors']}"
+    c = out["checks"]
+    assert c["ranFrame1"] is True, f"PostFX did not run on frame 1: {c}"
+    assert c["frame1HasDummyDepthTex"] is True, f"dummyDepthTex disposed during init: {c}"
+    assert c["frame1ArDepthNonNull"] is True and c["frame1ArDepthIsDummy"] is True, f"tArDepth null on frame 1: {c}"
+    assert c["frame1GlError"] == 0, f"WebGL error on frame 1: {c}"
+    assert c["resizePreservesDummyDepthTex"] is True, f"dummyDepthTex disposed on resize: {c}"
+    assert c["ranFrame2"] is True and c["frame2HasDummyDepthTex"] is True, f"Frame 2 post-resize failed: {c}"
+    assert c["frame2ArDepthNonNull"] is True and c["frame2ArDepthIsDummy"] is True, f"tArDepth null after resize: {c}"
+    assert c["frame2GlError"] == 0, f"WebGL error after resize: {c}"
+    assert c["pagehideDisposedPostFx"] is True, f"pagehide did not dispose PostFX: {c}"
+    assert c["pagehideClearedGaussianSplat"] is True, f"pagehide did not invoke clearGaussianSplat: {c}"

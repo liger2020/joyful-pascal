@@ -29,12 +29,22 @@ namespace JoyfulPascal.Desktop.Sync
         private readonly object _quietPulseRateGate = new object();
         private readonly Dictionary<string, Queue<long>> _quietPulseRateWindows =
             new Dictionary<string, Queue<long>>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, SemaphoreSlim> _assetTransferLocks =
-            new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+        private sealed class RefCountedAssetLock
+        {
+            public readonly SemaphoreSlim Semaphore = new SemaphoreSlim(1, 1);
+            public int RefCount;
+            public bool Disposed;
+        }
+
+        private readonly object _assetLocksGate = new object();
+        private readonly Dictionary<string, RefCountedAssetLock> _assetTransferLocks =
+            new Dictionary<string, RefCountedAssetLock>(StringComparer.OrdinalIgnoreCase);
+        private bool _disposed;
 
         private int _activeBinaryUploads;
 
         public bool IsBinaryTransferInProgress => Volatile.Read(ref _activeBinaryUploads) > 0;
+        public int ActiveAssetTransferLockCount { get { lock (_assetLocksGate) return _assetTransferLocks.Count; } }
 
         public LanMeshSessionHandler(LanContinuousMeshSyncService owner)
         {
@@ -49,9 +59,13 @@ namespace JoyfulPascal.Desktop.Sync
             lock (_quietPulseRateGate) _quietPulseRateWindows.Remove(peerId);
         }
 
-        public async Task HandleClientSessionAsync(TcpClient client, CancellationToken listenerCt)
+        public async Task HandleClientSessionAsync(
+            TcpClient client,
+            CancellationToken listenerCt,
+            Func<CancellationToken, Task<bool>> onAuthenticatedAsync = null)
         {
             int frameTimeoutMs = Math.Clamp(_owner.ClientIoTimeoutMsOverride, 200, 120000);
+            int preAuthTimeoutMs = Math.Min(Math.Clamp(_owner.PreAuthHandshakeTimeoutMsOverride, 50, 30000), frameTimeoutMs);
             using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(listenerCt);
             using CancellationTokenRegistration closeReg = sessionCts.Token.Register(() => SafeExecution.TryBestEffort(() => client.Close()));
             string registeredPeerId = null;
@@ -61,11 +75,11 @@ namespace JoyfulPascal.Desktop.Sync
             {
                 using NetworkStream stream = client.GetStream();
 
-                // Step 1: Authenticate MESH_HELLO with per-frame timeout
+                // Step 1: Authenticate MESH_HELLO with shorter pre-auth timeout (SEC-06)
                 (bool hsOk, string peerId, string sessionLtkB64, byte[] encKey, byte[] macKey) =
-                    await AuthenticateHelloHandshakeAsync(stream, frameTimeoutMs, sessionCts).ConfigureAwait(false);
-                if (!hsOk) return;
+                    await AuthenticateHelloHandshakeAsync(stream, preAuthTimeoutMs, sessionCts, onAuthenticatedAsync).ConfigureAwait(false);
                 registeredPeerId = peerId;
+                if (!hsOk) return;
 
                 // Step 2: Process authenticated v3 messages with per-frame timeout & live revocation checks (H3/M3)
                 var sessionSeenNonces = new HashSet<string>(StringComparer.Ordinal);
@@ -82,15 +96,25 @@ namespace JoyfulPascal.Desktop.Sync
                 for (int f = 0; f < maxFramesPerSession && !sessionCts.Token.IsCancellationRequested; f++)
                 {
                     string frameRaw;
+                    int frameReadCompleted = 0;
                     using (var frameCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token))
+                    using (frameCts.Token.Register(() =>
+                    {
+                        if (Volatile.Read(ref frameReadCompleted) == 0)
+                        {
+                            SafeExecution.TryBestEffort(() => sessionCts.Cancel());
+                        }
+                    }))
                     {
                         frameCts.CancelAfter(frameTimeoutMs);
                         try
                         {
                             frameRaw = await LanSyncCrypto.ReadFramedUtf8Async(stream, frameCts.Token).ConfigureAwait(false);
+                            Interlocked.Exchange(ref frameReadCompleted, 1);
                         }
                         catch (EndOfStreamException) { break; }
                         catch (IOException) { break; }
+                        catch (ObjectDisposedException) { break; }
                         catch (OperationCanceledException) { break; }
                     }
 
@@ -140,15 +164,25 @@ namespace JoyfulPascal.Desktop.Sync
         private async Task<(bool Ok, string PeerId, string SessionLtkB64, byte[] EncKey, byte[] MacKey)> AuthenticateHelloHandshakeAsync(
             NetworkStream stream,
             int frameTimeoutMs,
-            CancellationTokenSource sessionCts)
+            CancellationTokenSource sessionCts,
+            Func<CancellationToken, Task<bool>> onAuthenticatedAsync)
         {
             string helloRaw;
+            int readCompleted = 0;
             using (var frameCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token))
+            using (frameCts.Token.Register(() =>
+            {
+                if (Volatile.Read(ref readCompleted) == 0)
+                {
+                    SafeExecution.TryBestEffort(() => sessionCts.Cancel());
+                }
+            }))
             {
                 frameCts.CancelAfter(frameTimeoutMs);
                 try
                 {
                     helloRaw = await LanSyncCrypto.ReadFramedUtf8Async(stream, frameCts.Token).ConfigureAwait(false);
+                    Interlocked.Exchange(ref readCompleted, 1);
                 }
                 catch (Exception) { return (false, null, null, null, null); }
             }
@@ -193,6 +227,12 @@ namespace JoyfulPascal.Desktop.Sync
                 // H2: Await error frame cleanly OUTSIDE _stateLock before stream closes
                 await SendPlainErrorAsync(stream, rejectReason, sessionCts.Token).ConfigureAwait(false);
                 return (false, null, null, null, null);
+            }
+
+            if (onAuthenticatedAsync != null && !await onAuthenticatedAsync(sessionCts.Token).ConfigureAwait(false))
+            {
+                await SendPlainErrorAsync(stream, "Server busy; max authenticated peers reached.", sessionCts.Token).ConfigureAwait(false);
+                return (false, peerId, null, null, null);
             }
 
             string serverNonce = LanMeshProtocol.GenerateRandomNonceHex(16);
@@ -795,11 +835,29 @@ namespace JoyfulPascal.Desktop.Sync
                 return (false, false, 0L, "Refused unsafe staging path.");
             }
 
-            // H4: Per-asset lock prevents concurrent upload races on the same .part file
-            SemaphoreSlim assetLock = _assetTransferLocks.GetOrAdd(partPath, _ => new SemaphoreSlim(1, 1));
-            await assetLock.WaitAsync(ct).ConfigureAwait(false);
+            // H4 & BP-12: Ref-counted per-asset lock prevents concurrent upload races on the same .part file
+            // and evicts + disposes the SemaphoreSlim once the last waiter exits.
+            RefCountedAssetLock lockEntry;
+            lock (_assetLocksGate)
+            {
+                if (_disposed)
+                {
+                    return (false, false, 0L, "Mesh session handler disposed.");
+                }
+                if (!_assetTransferLocks.TryGetValue(partPath, out lockEntry))
+                {
+                    lockEntry = new RefCountedAssetLock();
+                    _assetTransferLocks[partPath] = lockEntry;
+                }
+                lockEntry.RefCount++;
+            }
+
+            bool lockAcquired = false;
             try
             {
+                await lockEntry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+                lockAcquired = true;
+
                 string stagingDir = Path.GetDirectoryName(partPath);
                 Directory.CreateDirectory(stagingDir);
                 if (ManagedPdfTextExtractor.HasReparsePointInPath(stagingDir) ||
@@ -868,9 +926,45 @@ namespace JoyfulPascal.Desktop.Sync
                 _owner.RecordBinaryAssetCompleted(finalPath);
                 return (true, true, nextOffset, string.Empty);
             }
+            catch (ObjectDisposedException)
+            {
+                return (false, false, 0L, "Mesh session handler disposed.");
+            }
             finally
             {
-                assetLock.Release();
+                ReleaseAssetLock(partPath, lockEntry, lockAcquired);
+            }
+        }
+
+        private void ReleaseAssetLock(string partPath, RefCountedAssetLock entry, bool lockAcquired)
+        {
+            if (lockAcquired)
+            {
+                SafeExecution.TryBestEffort(() => entry.Semaphore.Release());
+            }
+
+            bool shouldDispose = false;
+            lock (_assetLocksGate)
+            {
+                entry.RefCount--;
+                if (entry.RefCount <= 0)
+                {
+                    if (_assetTransferLocks.TryGetValue(partPath, out RefCountedAssetLock current) &&
+                        ReferenceEquals(current, entry))
+                    {
+                        _assetTransferLocks.Remove(partPath);
+                    }
+                    if (!entry.Disposed)
+                    {
+                        entry.Disposed = true;
+                        shouldDispose = true;
+                    }
+                }
+            }
+
+            if (shouldDispose)
+            {
+                SafeExecution.TryBestEffort(() => entry.Semaphore.Dispose());
             }
         }
 
@@ -927,11 +1021,32 @@ namespace JoyfulPascal.Desktop.Sync
 
         public void Dispose()
         {
-            foreach (var kvp in _assetTransferLocks)
+            List<RefCountedAssetLock> toDispose = null;
+            lock (_assetLocksGate)
             {
-                SafeExecution.TryBestEffort(() => kvp.Value.Dispose());
+                if (_disposed) return;
+                _disposed = true;
+                if (_assetTransferLocks.Count > 0)
+                {
+                    toDispose = new List<RefCountedAssetLock>(_assetTransferLocks.Count);
+                    foreach (var kvp in _assetTransferLocks)
+                    {
+                        if (kvp.Value.RefCount <= 0 && !kvp.Value.Disposed)
+                        {
+                            kvp.Value.Disposed = true;
+                            toDispose.Add(kvp.Value);
+                        }
+                    }
+                    _assetTransferLocks.Clear();
+                }
             }
-            _assetTransferLocks.Clear();
+            if (toDispose != null)
+            {
+                for (int i = 0; i < toDispose.Count; i++)
+                {
+                    SafeExecution.TryBestEffort(() => toDispose[i].Semaphore.Dispose());
+                }
+            }
         }
     }
 }

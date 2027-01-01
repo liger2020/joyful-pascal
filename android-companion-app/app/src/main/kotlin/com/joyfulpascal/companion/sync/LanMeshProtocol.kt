@@ -403,14 +403,26 @@ class LanPairedPeerStoreManager(
   @Volatile private var hasProbedPrefs: Boolean = false
   @Volatile private var decryptBlocked: Boolean = false
 
+  internal val isDecryptBlockedForTest: Boolean
+    get() = decryptBlocked
+
   fun loadStore(): PairedLanPeerStore = synchronized(repoLock) {
     val p = prefs ?: return@synchronized memoryStore
     hasProbedPrefs = true
-    val raw = p.getString(KEY_PAIRED_PEERS_ENCRYPTED, null) ?: return@synchronized memoryStore
-    val plain = cryptoManager.decrypt(raw)
-    if (cryptoManager.isEncrypted(plain)) {
-      decryptBlocked = true
+    val raw = p.getString(KEY_PAIRED_PEERS_ENCRYPTED, null)
+    if (raw.isNullOrBlank()) {
+      decryptBlocked = false
       return@synchronized memoryStore
+    }
+    // BP-21: Reject tampered/unencrypted plaintext JSON before decryption (matching EncryptedJsonPrefStore)
+    if (!cryptoManager.isEncrypted(raw)) {
+      decryptBlocked = true
+      return@synchronized PairedLanPeerStore(localPeerId = memoryStore.localPeerId)
+    }
+    val plain = cryptoManager.decrypt(raw)
+    if (cryptoManager.isEncrypted(plain) || plain.isBlank()) {
+      decryptBlocked = true
+      return@synchronized PairedLanPeerStore(localPeerId = memoryStore.localPeerId)
     }
     val parsed = runCatching { LanMeshProtocol.json.decodeFromString<PairedLanPeerStore>(plain) }.getOrNull()
     if (parsed != null) {
@@ -418,6 +430,7 @@ class LanPairedPeerStoreManager(
       memoryStore = sanitizeStore(parsed)
     } else {
       decryptBlocked = true
+      return@synchronized PairedLanPeerStore(localPeerId = memoryStore.localPeerId)
     }
     memoryStore
   }

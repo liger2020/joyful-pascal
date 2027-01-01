@@ -24,6 +24,7 @@ import io
 import json
 import os
 import sys
+import uuid
 from fractions import Fraction
 from pathlib import Path
 from typing import BinaryIO, Iterator, List, Optional, Sequence, Union
@@ -375,7 +376,7 @@ def encode_mp4(
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_suffix(".tmp.mp4")
+    tmp_path = output_path.with_name(f"{output_path.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.mp4")
 
     fps_frac = Fraction(fps).limit_denominator(1001)
     chosen_codec = _select_video_codec(codec, width=width, height=height, fps_frac=fps_frac, hdr10=hdr10)

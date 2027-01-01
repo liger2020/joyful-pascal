@@ -214,10 +214,12 @@ namespace JoyfulPascal.Desktop.Voice
 
         private readonly FullDuplexState _state = new FullDuplexState();
         private readonly float[] _captureReadBuffer = new float[CaptureSampleRate]; // up to 1s per tick
-        private readonly List<float> _windowAccumulator = new List<float>(WindowSamples * 2);
+        private float[] _windowAccumRing = new float[WindowSamples * 4];
+        private int _windowAccumRead;
+        private int _windowAccumCount;
         private readonly List<float> _utteranceBuffer = new List<float>(CaptureSampleRate * 4);
         private readonly Queue<float[]> _preRollWindows = new Queue<float[]>(RequiredBargeInWindows + 1);
-        private readonly float[] _windowSlice = new float[WindowSamples];
+        private float[] _windowSlice = new float[WindowSamples];
         private float[] _acWindowSlice = new float[WindowSamples];
 
         private string _whisperUrl = DesktopSettingsDto.DefaultWhisperUrl;
@@ -446,7 +448,7 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 // Option 1 Visible-Hands ASMR guard: immediately cancel active utterance even if 0 new samples arrived
                 bool needsNotify = !_wasSuppressedByAsmr || _state.IsUserSpeaking;
-                if (_state.IsUserSpeaking || _utteranceBuffer.Count > 0 || _windowAccumulator.Count > 0)
+                if (_state.IsUserSpeaking || _utteranceBuffer.Count > 0 || _windowAccumCount > 0)
                 {
                     ResetUtteranceTracking();
                     _state.IsUserSpeaking = false;
@@ -502,25 +504,69 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             int windowSize = Math.Max(64, _capture.SampleRate * WindowDurationMs / 1000);
+            if (_windowSlice.Length < windowSize)
+            {
+                _windowSlice = new float[windowSize];
+            }
             for (int pass = 0; pass < 8; pass++)
             {
                 int samplesRead = _capture.ReadNewSamples(_captureReadBuffer, _captureReadBuffer.Length);
                 if (samplesRead <= 0) break;
 
-                for (int i = 0; i < samplesRead; i++)
-                {
-                    _windowAccumulator.Add(_captureReadBuffer[i]);
-                }
+                EnqueueAccumulatorSamples(_captureReadBuffer, samplesRead);
 
-                while (_windowAccumulator.Count >= windowSize)
+                while (_windowAccumCount >= windowSize)
                 {
-                    float[] slice = windowSize == WindowSamples ? _windowSlice : new float[windowSize];
-                    _windowAccumulator.CopyTo(0, slice, 0, windowSize);
-                    _windowAccumulator.RemoveRange(0, windowSize);
-                    ProcessVadWindow(slice, windowSize);
+                    DequeueAccumulatorWindow(_windowSlice, windowSize);
+                    ProcessVadWindow(_windowSlice, windowSize);
                 }
 
                 if (samplesRead < _captureReadBuffer.Length) break;
+            }
+        }
+
+        private void EnqueueAccumulatorSamples(float[] source, int count)
+        {
+            if (count <= 0) return;
+            int required = _windowAccumCount + count;
+            if (required > _windowAccumRing.Length)
+            {
+                int nextCap = Math.Max(_windowAccumRing.Length * 2, required);
+                var grown = new float[nextCap];
+                CopyFromRing(_windowAccumRing, _windowAccumRead, _windowAccumCount, grown);
+                _windowAccumRing = grown;
+                _windowAccumRead = 0;
+            }
+
+            int cap = _windowAccumRing.Length;
+            int writePos = (_windowAccumRead + _windowAccumCount) % cap;
+            int firstPart = Math.Min(count, cap - writePos);
+            Array.Copy(source, 0, _windowAccumRing, writePos, firstPart);
+            int remainder = count - firstPart;
+            if (remainder > 0)
+            {
+                Array.Copy(source, firstPart, _windowAccumRing, 0, remainder);
+            }
+            _windowAccumCount += count;
+        }
+
+        private void DequeueAccumulatorWindow(float[] dest, int count)
+        {
+            CopyFromRing(_windowAccumRing, _windowAccumRead, count, dest);
+            _windowAccumRead = (_windowAccumRead + count) % _windowAccumRing.Length;
+            _windowAccumCount -= count;
+            if (_windowAccumCount == 0) _windowAccumRead = 0;
+        }
+
+        private static void CopyFromRing(float[] ring, int readPos, int count, float[] dest)
+        {
+            if (count <= 0) return;
+            int firstPart = Math.Min(count, ring.Length - readPos);
+            Array.Copy(ring, readPos, dest, 0, firstPart);
+            int remainder = count - firstPart;
+            if (remainder > 0)
+            {
+                Array.Copy(ring, 0, dest, firstPart, remainder);
             }
         }
 
@@ -895,7 +941,8 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void ResetUtteranceTracking()
         {
-            _windowAccumulator.Clear();
+            _windowAccumRead = 0;
+            _windowAccumCount = 0;
             _utteranceBuffer.Clear();
             _preRollWindows.Clear();
             _consecutiveElevatedBargeInWindows = 0;

@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -24,6 +28,7 @@ namespace JoyfulPascal.Desktop.Voice
     public sealed class LocalVoiceSidecarManager : ICompanionModule, IVoiceSidecarManager
     {
         public const uint JobObjectLimitKillOnJobClose = 0x2000u;
+        public const string KokoroTokenEnvVar = "MIYUKI_KOKORO_TOKEN";
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         private const int JobObjectExtendedLimitInfoClass = 9;
         private const int HealthProbeTimeoutSeconds = 2;
@@ -83,6 +88,7 @@ namespace JoyfulPascal.Desktop.Voice
         private string _voiceEnginesRoot;
         private Uri _activeHealthUri;
         private long _probeGeneration;
+        private string _kokoroSessionToken = string.Empty;
 
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         private string _activeLoopbackHost = "127.0.0.1";
@@ -130,8 +136,24 @@ namespace JoyfulPascal.Desktop.Voice
         public VoiceLanguage ActiveLanguage => _activeLanguage;
         public string ActiveStatusDetail => _activeStatusDetail;
         public bool AutoManageEnabled => _autoManageEnabled;
+        public string ActiveKokoroAuthToken => _kokoroSessionToken;
         public string ActiveHealthUri => _activeHealthUri != null ? _activeHealthUri.AbsoluteUri : string.Empty;
         public long ProbeGeneration => _probeGeneration;
+
+        public static string GenerateSessionTokenHex()
+        {
+            byte[] tokenBytes = new byte[16];
+            using (var rng = RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(tokenBytes);
+            }
+            var sb = new StringBuilder(32);
+            for (int i = 0; i < tokenBytes.Length; i++)
+            {
+                sb.Append(tokenBytes[i].ToString("x2", CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
 
         public LocalVoiceSidecarManager()
         {
@@ -377,6 +399,23 @@ namespace JoyfulPascal.Desktop.Voice
             out string canonicalPath,
             out string error)
         {
+            return TryValidateContainedSidecarPath(
+                rootDir,
+                candidatePath,
+                expectDirectory,
+                requiredExtension: null,
+                out canonicalPath,
+                out error);
+        }
+
+        public static bool TryValidateContainedSidecarPath(
+            string rootDir,
+            string candidatePath,
+            bool expectDirectory,
+            string requiredExtension,
+            out string canonicalPath,
+            out string error)
+        {
             canonicalPath = string.Empty;
             error = string.Empty;
 
@@ -405,11 +444,31 @@ namespace JoyfulPascal.Desktop.Voice
                 return false;
             }
 
+            if (PathSecurityHelper.IsUncOrDevicePath(trimmedRoot) || PathSecurityHelper.IsUncOrDevicePath(trimmedCandidate))
+            {
+                error = "UNC and device paths are blocked for voice sidecars.";
+                return false;
+            }
+
+            bool candidateFullyQualified = Path.IsPathFullyQualified(trimmedCandidate);
+            if (!candidateFullyQualified && Path.IsPathRooted(trimmedCandidate))
+            {
+                error = "Drive-relative or root-relative sidecar paths are blocked.";
+                return false;
+            }
+
+            if (HasUnsafeSidecarColonOrTrailingDot(trimmedRoot, allowDrivePrefix: true) ||
+                HasUnsafeSidecarColonOrTrailingDot(trimmedCandidate, allowDrivePrefix: candidateFullyQualified))
+            {
+                error = "Sidecar path contains disallowed NTFS alternate data stream colon or trailing dot.";
+                return false;
+            }
+
             string canonicalRoot;
             try
             {
                 canonicalRoot = Path.GetFullPath(trimmedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                string combined = Path.IsPathRooted(trimmedCandidate)
+                string combined = candidateFullyQualified
                     ? trimmedCandidate
                     : Path.Combine(canonicalRoot, trimmedCandidate);
                 canonicalPath = Path.GetFullPath(combined).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -423,6 +482,18 @@ namespace JoyfulPascal.Desktop.Voice
             if (ContainsUnsafePathChars(canonicalPath))
             {
                 error = "Resolved sidecar path contains disallowed control or quote characters.";
+                return false;
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(canonicalRoot) || PathSecurityHelper.IsUncOrDevicePath(canonicalPath))
+            {
+                error = "Resolved sidecar path cannot be a UNC or device path.";
+                return false;
+            }
+
+            if (PathSecurityHelper.HasReparsePointInPath(canonicalRoot) || PathSecurityHelper.HasReparsePointInPath(canonicalPath))
+            {
+                error = "Symbolic links and NTFS junctions are blocked for voice sidecars.";
                 return false;
             }
 
@@ -445,6 +516,15 @@ namespace JoyfulPascal.Desktop.Voice
             }
             else
             {
+                if (!string.IsNullOrEmpty(requiredExtension))
+                {
+                    string ext = Path.GetExtension(canonicalPath);
+                    if (!string.Equals(ext, requiredExtension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = $"Sidecar file extension '{ext}' is not allowed (expected '{requiredExtension}').";
+                        return false;
+                    }
+                }
                 if (!File.Exists(canonicalPath))
                 {
                     error = "Sidecar executable or script does not exist.";
@@ -524,7 +604,7 @@ namespace JoyfulPascal.Desktop.Voice
                 string vvExe;
                 if (!string.IsNullOrEmpty(manifestVvExe))
                 {
-                    if (!TryValidateContainedSidecarPath(canonicalRoot, manifestVvExe, expectDirectory: false, out vvExe, out error))
+                    if (!TryValidateContainedSidecarPath(canonicalRoot, manifestVvExe, expectDirectory: false, requiredExtension: ".exe", out vvExe, out error))
                     {
                         return false;
                     }
@@ -534,7 +614,7 @@ namespace JoyfulPascal.Desktop.Voice
                     string candidateA = Path.Combine(canonicalRoot, "voicevox", "windows-cpu", "run.exe");
                     string candidateB = Path.Combine(canonicalRoot, "voicevox", "run.exe");
                     string chosen = File.Exists(candidateA) ? candidateA : candidateB;
-                    if (!TryValidateContainedSidecarPath(canonicalRoot, chosen, expectDirectory: false, out vvExe, out _))
+                    if (!TryValidateContainedSidecarPath(canonicalRoot, chosen, expectDirectory: false, requiredExtension: ".exe", out vvExe, out _))
                     {
                         error = "VOICEVOX Engine (run.exe) is not installed.";
                         return false;
@@ -554,7 +634,7 @@ namespace JoyfulPascal.Desktop.Voice
             string pyExe;
             if (!string.IsNullOrEmpty(manifestPyExe))
             {
-                if (!TryValidateContainedSidecarPath(canonicalRoot, manifestPyExe, expectDirectory: false, out pyExe, out error))
+                if (!TryValidateContainedSidecarPath(canonicalRoot, manifestPyExe, expectDirectory: false, requiredExtension: ".exe", out pyExe, out error))
                 {
                     return false;
                 }
@@ -563,6 +643,7 @@ namespace JoyfulPascal.Desktop.Voice
                 canonicalRoot,
                 Path.Combine(canonicalRoot, "kokoro", "venv", "Scripts", "python.exe"),
                 expectDirectory: false,
+                requiredExtension: ".exe",
                 out pyExe,
                 out _))
             {
@@ -573,7 +654,7 @@ namespace JoyfulPascal.Desktop.Voice
             string serverScript;
             if (!string.IsNullOrEmpty(manifestScript))
             {
-                if (!TryValidateContainedSidecarPath(canonicalRoot, manifestScript, expectDirectory: false, out serverScript, out error))
+                if (!TryValidateContainedSidecarPath(canonicalRoot, manifestScript, expectDirectory: false, requiredExtension: ".py", out serverScript, out error))
                 {
                     return false;
                 }
@@ -582,6 +663,7 @@ namespace JoyfulPascal.Desktop.Voice
                 canonicalRoot,
                 Path.Combine(canonicalRoot, "kokoro", "miyuki_kokoro_server.py"),
                 expectDirectory: false,
+                requiredExtension: ".py",
                 out serverScript,
                 out _))
             {
@@ -640,13 +722,48 @@ namespace JoyfulPascal.Desktop.Voice
             return true;
         }
 
+        private const long MaxEngineManifestBytes = 64L * 1024L;
+
+        private static bool HasUnsafeSidecarColonOrTrailingDot(string path, bool allowDrivePrefix)
+        {
+            if (string.IsNullOrEmpty(path)) return true;
+            for (int i = 0; i < path.Length; i++)
+            {
+                if (path[i] == ':')
+                {
+                    if (!allowDrivePrefix || i != 1 || !char.IsLetter(path[0]))
+                    {
+                        return true;
+                    }
+                }
+            }
+            if (path.EndsWith(".", StringComparison.Ordinal)) return true;
+            string[] segments = path.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segments.Length; i++)
+            {
+                string seg = segments[i];
+                if (seg.EndsWith(".", StringComparison.Ordinal) || seg.EndsWith(" ", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static Dictionary<string, object> TryReadEngineManifest(string rootDir)
         {
             string manifestPath = Path.Combine(rootDir, "engine_manifest.json");
-            if (!File.Exists(manifestPath)) return null;
+            if (!File.Exists(manifestPath) || PathSecurityHelper.HasReparsePointInPath(manifestPath)) return null;
 
             try
             {
+                var info = new FileInfo(manifestPath);
+                if (info.Length <= 0 || info.Length > MaxEngineManifestBytes)
+                {
+                    UnityEngine.Debug.LogWarning($"[LocalVoiceSidecarManager] Ignoring manifest '{manifestPath}' exceeding {MaxEngineManifestBytes} byte cap.");
+                    return null;
+                }
+
                 string json = File.ReadAllText(manifestPath);
                 if (MiniJson.TryDeserialize(json, out object parsed, out _) &&
                     parsed is Dictionary<string, object> dict)
@@ -762,6 +879,10 @@ namespace JoyfulPascal.Desktop.Voice
             var req = UnityWebRequest.Get(_activeHealthUri.AbsoluteUri);
             req.redirectLimit = 0;
             req.timeout = HealthProbeTimeoutSeconds;
+            if (_activeLanguage == VoiceLanguage.English && !string.IsNullOrEmpty(_kokoroSessionToken))
+            {
+                req.SetRequestHeader("Authorization", "Bearer " + _kokoroSessionToken);
+            }
             _probeRequestGeneration = _probeGeneration;
             _probeRequest = req;
             _probeOp = req.SendWebRequest();
@@ -855,6 +976,16 @@ namespace JoyfulPascal.Desktop.Voice
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
+                if (_activeLanguage == VoiceLanguage.English)
+                {
+                    // SEC-03: Pass per-session CSPRNG bearer token strictly via env var (never CLI argv).
+                    _kokoroSessionToken = GenerateSessionTokenHex();
+                    psi.Environment[KokoroTokenEnvVar] = _kokoroSessionToken;
+                }
+                else
+                {
+                    _kokoroSessionToken = string.Empty;
+                }
                 for (int i = 0; i < argumentList.Count; i++)
                 {
                     psi.ArgumentList.Add(argumentList[i]);
@@ -941,6 +1072,7 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void StopActiveSidecarProcess()
         {
+            _kokoroSessionToken = string.Empty;
             if (_childProcess != null)
             {
                 try

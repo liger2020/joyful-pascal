@@ -140,6 +140,15 @@ internal class WardrobeStoreManager(
       val jsonText = jsonChunkText
         ?: return Result.failure(IllegalArgumentException("GLB missing JSON chunk."))
 
+      return validateGlbJsonText(jsonText)
+    }
+
+    /**
+     * Shared GLB JSON security validator (SEC-05): guards pre-parse nesting depth (<= 64) to block
+     * UniJSON/parser stack overflow payloads, validates JSON object structure, and strictly rejects
+     * any non-`data:` external URI reference anywhere in the AST.
+     */
+    internal fun validateGlbJsonText(jsonText: String): Result<Unit> {
       // Guard pre-parse bracket/brace nesting depth so crafted JSON never triggers StackOverflowError inside Json parser
       if (exceedsJsonNestingDepth(jsonText, MAX_JSON_DEPTH)) {
         return Result.failure(IllegalArgumentException("GLB JSON exceeds maximum nesting depth ($MAX_JSON_DEPTH)."))

@@ -13,6 +13,7 @@ import com.joyfulpascal.companion.ui.components.VrmViewportController
 import com.joyfulpascal.companion.voice.MiyukiSingingController
 import com.joyfulpascal.companion.voice.VoiceAndLipSyncManager
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -45,8 +46,10 @@ internal class ChatStreamDelegate(
   private val onYieldSiblingFeaturesForChat: () -> Unit
 ) {
   private var generationJob: Job? = null
-  private var activeGenerationId: String? = null
+  @Volatile private var activeGenerationId: String? = null
+  private val clearEpoch = AtomicLong(0L)
   private var memoryExtractionJob: Job? = null
+  internal var replyStreamFactoryForTest: ((String) -> kotlinx.coroutines.flow.Flow<com.joyfulpascal.companion.ai.StreamChunkUpdate>)? = null
 
   fun cancelGeneration() {
     generationJob?.cancel()
@@ -133,6 +136,7 @@ internal class ChatStreamDelegate(
     }
 
     activeGenerationId = assistantMsgId
+    val startClearEpoch = clearEpoch.get()
     generationJob = scope.launch {
       var streamCompletedNormally = false
       var currentCleanText = ""
@@ -148,23 +152,28 @@ internal class ChatStreamDelegate(
 
       try {
         withContext(NonCancellable) {
-          repository.insertOrUpdateMessage(userMessage)
+          if (clearEpoch.get() == startClearEpoch) {
+            repository.insertOrUpdateMessage(userMessage)
+          }
         }
+        if (clearEpoch.get() != startClearEpoch) return@launch
         val ragContextChunks = if (useRagContext) {
           withContext(ioDispatcher) { ragStudyEngine.buildAugmentedPromptContext(trimmed, 3) }
         } else {
           emptyList()
         }
 
-        geminiNanoEngine.generateCompanionReplyStream(
-          userPrompt = trimmed,
-          recentHistory = snapshotHistory,
-          pinnedMemories = snapshotMemories,
-          settings = snapshotSettings,
-          ragContextChunks = ragContextChunks,
-          attachedImageBitmap = snapshotImageBitmap,
-          companionStateContextLine = companionStateContextLine
-        ).collect { chunk ->
+        val replyStream = replyStreamFactoryForTest?.invoke(trimmed)
+          ?: geminiNanoEngine.generateCompanionReplyStream(
+            userPrompt = trimmed,
+            recentHistory = snapshotHistory,
+            pinnedMemories = snapshotMemories,
+            settings = snapshotSettings,
+            ragContextChunks = ragContextChunks,
+            attachedImageBitmap = snapshotImageBitmap,
+            companionStateContextLine = companionStateContextLine
+          )
+        replyStream.collect { chunk ->
           lastRawText = chunk.accumulatedRawText
           val parsed = EmotionGestureParser.parse(
             rawText = chunk.accumulatedRawText,
@@ -174,7 +183,9 @@ internal class ChatStreamDelegate(
 
           if (!clearedThinking && parsed.cleanText.isNotEmpty()) {
             clearedThinking = true
-            viewportController.setThinking(false)
+            if (activeGenerationId == assistantMsgId) {
+              viewportController.setThinking(false)
+            }
           }
 
           if (snapshotSettings.ttsEnabled && uiState.value.settings.ttsEnabled && parsed.cleanText.isNotEmpty()) {
@@ -259,6 +270,7 @@ internal class ChatStreamDelegate(
           isStreaming = false,
           tokensPerSec = currentTps
         )
+        if (clearEpoch.get() != startClearEpoch) return@launch
         repository.insertOrUpdateMessage(completedMsg)
 
         uiState.update { state ->
@@ -309,12 +321,27 @@ internal class ChatStreamDelegate(
         uiState.update { it.copy(statusBannerMessage = "Generation error: ${e.message ?: "unexpected error"}") }
       } finally {
         val isActiveGen = activeGenerationId == assistantMsgId
-        if (isActiveGen || !clearedThinking) {
+        val wasCleared = clearEpoch.get() != startClearEpoch
+        if (isActiveGen) {
           viewportController.setThinking(false)
         }
         if (!streamCompletedNormally) {
           withContext(NonCancellable) {
-            if (currentCleanText.isBlank() || currentCleanText == "…") {
+            if (wasCleared || clearEpoch.get() != startClearEpoch) {
+              if (isActiveGen) {
+                uiState.update { state ->
+                  val restoredNanoStatus = if (state.nanoStatus is NanoStatus.Generating) {
+                    NanoStatus.Available
+                  } else {
+                    state.nanoStatus
+                  }
+                  state.copy(
+                    isGenerating = false,
+                    nanoStatus = restoredNanoStatus
+                  )
+                }
+              }
+            } else if (currentCleanText.isBlank() || currentCleanText == "…") {
               uiState.update { state ->
                 val filteredList = state.messages.filterNot { it.id == assistantMsgId }
                 val restoredNanoStatus = if (isActiveGen && state.nanoStatus is NanoStatus.Generating) {
@@ -340,22 +367,23 @@ internal class ChatStreamDelegate(
                 isStreaming = false,
                 tokensPerSec = currentTps
               )
-              repository.insertOrUpdateMessage(partialMsg)
-
-              uiState.update { state ->
-                val updatedList = state.messages.map { m ->
-                  if (m.id == assistantMsgId) partialMsg else m
+              if (clearEpoch.get() == startClearEpoch) {
+                repository.insertOrUpdateMessage(partialMsg)
+                uiState.update { state ->
+                  val updatedList = state.messages.map { m ->
+                    if (m.id == assistantMsgId) partialMsg else m
+                  }
+                  val restoredNanoStatus = if (isActiveGen && state.nanoStatus is NanoStatus.Generating) {
+                    NanoStatus.Available
+                  } else {
+                    state.nanoStatus
+                  }
+                  state.copy(
+                    messages = updatedList,
+                    isGenerating = if (isActiveGen) false else state.isGenerating,
+                    nanoStatus = restoredNanoStatus
+                  )
                 }
-                val restoredNanoStatus = if (isActiveGen && state.nanoStatus is NanoStatus.Generating) {
-                  NanoStatus.Available
-                } else {
-                  state.nanoStatus
-                }
-                state.copy(
-                  messages = updatedList,
-                  isGenerating = if (isActiveGen) false else state.isGenerating,
-                  nanoStatus = restoredNanoStatus
-                )
               }
             }
           }
@@ -400,12 +428,20 @@ internal class ChatStreamDelegate(
   }
 
   fun clearChatHistory() {
+    val targetEpoch = clearEpoch.incrementAndGet()
+    activeGenerationId = null
     personalAssistantDelegate.clearSessionTaint()
+    val jobToCancel = generationJob
+    generationJob = null
+    jobToCancel?.cancel()
+    viewportController.setThinking(false)
     scope.launch {
       voiceManager.stopSpeaking()
-      generationJob?.cancel()
+      jobToCancel?.join()
       val fresh = repository.clearChatHistory()
-      uiState.update { it.copy(messages = fresh) }
+      if (clearEpoch.get() == targetEpoch && activeGenerationId == null) {
+        uiState.update { it.copy(messages = fresh, isGenerating = false) }
+      }
     }
   }
 }

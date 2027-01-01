@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -29,20 +30,21 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly object _stateGate = new object();
         private readonly object _clientsGate = new object();
         private readonly List<TcpClient> _activeClients = new List<TcpClient>(8);
+        private readonly ConcurrentDictionary<Task, byte> _activeClientTasks = new ConcurrentDictionary<Task, byte>();
         private readonly Func<string> _healthJsonProvider;
 
         private TcpListener _listener;
         private CancellationTokenSource _cts;
         private Task _acceptTask;
-        private VirtualCameraConfig _config = new VirtualCameraConfig();
+        private VirtualCameraConfig _configSnapshot = new VirtualCameraConfig();
         private string _authToken = string.Empty;
         private int _boundPort;
         private byte[] _latestJpeg;
         private byte[] _latestPng;
         private long _frameSequence;
         private long _lastLoopbackRequestUtcTicks;
-        private bool _isActive;
-        private bool _disposed;
+        private volatile bool _isActive;
+        private volatile bool _disposed;
 
         public LoopbackMjpegVirtualCameraSink(Func<string> healthJsonProvider = null)
         {
@@ -82,10 +84,20 @@ namespace JoyfulPascal.Desktop.Creative
             Stop();
             if (_disposed) return false;
 
-            _config = config ?? new VirtualCameraConfig();
+            // BP-13: Snapshot config immutably so caller mutations cannot race with HTTP worker threads.
+            var snapshot = new VirtualCameraConfig
+            {
+                Width = config != null ? config.Width : 1280,
+                Height = config != null ? config.Height : 720,
+                TargetFps = config != null ? config.TargetFps : 30,
+                Port = config != null ? config.Port : 0,
+                BackgroundMode = config != null ? config.BackgroundMode : CleanCaptureBackgroundMode.TransparentAlpha,
+                EnableDeviceBridge = config != null && config.EnableDeviceBridge,
+                DeviceBridgeBackend = config != null ? config.DeviceBridgeBackend : string.Empty
+            };
             try
             {
-                int desiredPort = _config.Port > 0 ? Math.Clamp(_config.Port, 1024, 65535) : 0;
+                int desiredPort = snapshot.Port > 0 ? Math.Clamp(snapshot.Port, 1024, 65535) : 0;
                 var listener = new TcpListener(IPAddress.Loopback, desiredPort);
                 listener.Start();
                 int actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -98,8 +110,10 @@ namespace JoyfulPascal.Desktop.Creative
                 string token = BytesToLowerHex(tokenBytes);
 
                 var cts = new CancellationTokenSource();
+                CancellationToken acceptToken;
                 lock (_stateGate)
                 {
+                    _configSnapshot = snapshot;
                     _listener = listener;
                     _cts = cts;
                     _boundPort = actualPort;
@@ -108,9 +122,10 @@ namespace JoyfulPascal.Desktop.Creative
                     _latestPng = null;
                     _frameSequence = 0;
                     _isActive = true;
+                    acceptToken = cts.Token;
                 }
 
-                _acceptTask = Task.Run(() => AcceptLoopAsync(listener, cts.Token));
+                _acceptTask = Task.Run(() => AcceptLoopAsync(listener, snapshot, acceptToken));
                 return true;
             }
             catch (Exception ex) when (ex is SocketException || ex is IOException || ex is InvalidOperationException)
@@ -173,6 +188,19 @@ namespace JoyfulPascal.Desktop.Creative
                 catch (ObjectDisposedException) { /* Already disposed */ }
             }
 
+            // BP-13: Drain tracked client handler tasks before disposing _cts.
+            var pendingClients = new List<Task>();
+            foreach (var kvp in _activeClientTasks)
+            {
+                if (kvp.Key != null && !kvp.Key.IsCompleted) pendingClients.Add(kvp.Key);
+            }
+            if (pendingClients.Count > 0)
+            {
+                try { Task.WaitAll(pendingClients.ToArray(), 750); }
+                catch (AggregateException) { /* Expected cancellation */ }
+                catch (OperationCanceledException) { /* Expected cancellation */ }
+            }
+
             if (ctsToCancel != null)
             {
                 SafeExecution.TryBestEffort(() => ctsToCancel.Dispose());
@@ -186,7 +214,7 @@ namespace JoyfulPascal.Desktop.Creative
             Stop();
         }
 
-        private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
+        private async Task AcceptLoopAsync(TcpListener listener, VirtualCameraConfig configSnapshot, CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
             {
@@ -206,7 +234,13 @@ namespace JoyfulPascal.Desktop.Creative
                         continue;
                     }
                     TcpClient accepted = client;
-                    _ = Task.Run(() => HandleClientAsync(accepted, ct));
+                    Task clientTask = Task.Run(() => HandleClientAsync(accepted, configSnapshot, ct));
+                    _activeClientTasks.TryAdd(clientTask, 0);
+                    _ = clientTask.ContinueWith(
+                        t => _activeClientTasks.TryRemove(t, out _),
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
                 }
                 catch (ObjectDisposedException)
                 {
@@ -223,7 +257,7 @@ namespace JoyfulPascal.Desktop.Creative
             }
         }
 
-        private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
+        private async Task HandleClientAsync(TcpClient client, VirtualCameraConfig configSnapshot, CancellationToken ct)
         {
             try
             {
@@ -297,7 +331,7 @@ namespace JoyfulPascal.Desktop.Creative
                 if (string.Equals(path, "/obs.html", StringComparison.OrdinalIgnoreCase))
                 {
                     string scriptNonce = GenerateRandomHexToken(16);
-                    string html = BuildObsBrowserHtml(expectedToken, _config.BackgroundMode, _config.TargetFps, scriptNonce);
+                    string html = BuildObsBrowserHtml(expectedToken, configSnapshot.BackgroundMode, configSnapshot.TargetFps, scriptNonce);
                     string csp = $"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'nonce-{scriptNonce}'; frame-ancestors 'none'";
                     await WriteSimpleResponseAsync(stream, "200 OK", "text/html; charset=utf-8", html, ct, cspHeader: csp).ConfigureAwait(false);
                     return;
@@ -330,7 +364,7 @@ namespace JoyfulPascal.Desktop.Creative
                 if (string.Equals(path, "/stream.mjpg", StringComparison.OrdinalIgnoreCase))
                 {
                     bool once = string.Equals(ExtractQueryParam(query, "once"), "1", StringComparison.Ordinal);
-                    await StreamMjpegAsync(stream, once, ct).ConfigureAwait(false);
+                    await StreamMjpegAsync(stream, configSnapshot.TargetFps, once, ct).ConfigureAwait(false);
                     return;
                 }
 
@@ -350,7 +384,7 @@ namespace JoyfulPascal.Desktop.Creative
             }
         }
 
-        private async Task StreamMjpegAsync(NetworkStream stream, bool once, CancellationToken ct)
+        private async Task StreamMjpegAsync(NetworkStream stream, int targetFps, bool once, CancellationToken ct)
         {
             string headers =
                 "HTTP/1.1 200 OK\r\n" +
@@ -364,7 +398,7 @@ namespace JoyfulPascal.Desktop.Creative
             await stream.WriteAsync(headerBytes, 0, headerBytes.Length, ct).ConfigureAwait(false);
 
             long lastSentSeq = -1;
-            int waitMs = Math.Clamp(1000 / Math.Max(5, _config.TargetFps), 16, 200);
+            int waitMs = Math.Clamp(1000 / Math.Max(5, targetFps), 16, 200);
 
             while (!ct.IsCancellationRequested && _isActive)
             {
@@ -406,9 +440,10 @@ namespace JoyfulPascal.Desktop.Creative
             };
             int intervalMs = Math.Clamp(1000 / Math.Max(5, targetFps), 33, 200);
             bool useAlphaPng = bgMode == CleanCaptureBackgroundMode.TransparentAlpha;
+            // BP-13: Single serialized timer driven solely by img onload/onerror (no duplicate immediate next() loop).
             string bodyTag = useAlphaPng
                 ? $"<img id=\"vcam\" alt=\"Miyuki Virtual Camera\" src=\"/frame.png?token={token}\" />" +
-                  $"<script nonce=\"{scriptNonce}\">const img=document.getElementById('vcam');function next(){{setTimeout(()=>{{img.src='/frame.png?token={token}&t='+Date.now();}},{intervalMs});}}img.onload=next;img.onerror=next;next();</script>"
+                  $"<script nonce=\"{scriptNonce}\">const img=document.getElementById('vcam');let timerId=0;function next(){{clearTimeout(timerId);timerId=setTimeout(()=>{{img.src='/frame.png?token={token}&t='+Date.now();}},{intervalMs});}}img.onload=next;img.onerror=next;if(img.complete){{next();}}</script>"
                 : $"<img id=\"vcam\" alt=\"Miyuki Virtual Camera\" src=\"/stream.mjpg?token={token}\" />";
 
             return

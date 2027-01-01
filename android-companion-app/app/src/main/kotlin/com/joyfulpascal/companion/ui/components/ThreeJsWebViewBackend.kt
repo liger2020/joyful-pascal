@@ -11,12 +11,21 @@ import java.lang.ref.WeakReference
  * transient-frame drop semantics so high-frequency 20-30Hz payloads never flood the queue.
  */
 class ThreeJsWebViewBackend : MiyukiViewportBackend {
+  companion object {
+    internal const val MAX_PENDING_SCRIPTS: Int = 128
+  }
+
   override val kind: MiyukiViewportKind = MiyukiViewportKind.THREE_JS_WEBVIEW
 
   private val lock = Any()
   private val mainHandler = Handler(Looper.getMainLooper())
   private var webViewRef: WeakReference<WebView>? = null
   private var isPageLoaded: Boolean = false
+  private var isDrainingReadyQueue: Boolean = false
+
+  internal var isMainLooperProviderForTest: (() -> Boolean)? = null
+  internal var mainPostForTest: ((Runnable) -> Unit)? = null
+  internal var evaluateJavascriptForTest: ((WebView, String) -> Unit)? = null
 
   internal var webView: WebView?
     get() = synchronized(lock) { webViewRef?.get() }
@@ -34,6 +43,7 @@ class ThreeJsWebViewBackend : MiyukiViewportBackend {
       if (webViewRef?.get() !== view) {
         webViewRef = WeakReference(view)
         isPageLoaded = false
+        isDrainingReadyQueue = false
       }
     }
   }
@@ -43,6 +53,7 @@ class ThreeJsWebViewBackend : MiyukiViewportBackend {
       webViewRef?.clear()
       webViewRef = null
       isPageLoaded = false
+      isDrainingReadyQueue = false
       pendingScripts.clear()
     }
   }
@@ -54,23 +65,51 @@ class ThreeJsWebViewBackend : MiyukiViewportBackend {
   }
 
   internal fun onPageReady() {
-    val (wv, toRun) = synchronized(lock) {
-      val currentWv = webViewRef?.get() ?: return@synchronized (null to emptyList())
+    val wvToDrain: WebView = synchronized(lock) {
+      val currentWv = webViewRef?.get() ?: return
       if (isPageLoaded && pendingScripts.isEmpty()) {
-        return@synchronized (null to emptyList())
+        return
       }
-      isPageLoaded = true
-      val list = pendingScripts.toList()
-      pendingScripts.clear()
-      currentWv to list
+      if (isDrainingReadyQueue) {
+        return
+      }
+      isDrainingReadyQueue = true
+      currentWv
     }
-    if (wv != null && toRun.isNotEmpty()) {
-      mainHandler.post {
-        if (webView === wv) {
-          toRun.forEach { script ->
-            wv.evaluateJavascript(script, null)
-          }
+    if (isOnMainLooper()) {
+      drainPendingScriptsOnMain(wvToDrain)
+    } else {
+      // Keep isPageLoaded = false until the Main-thread drain completes so immediate
+      // Main-thread evalJs() calls queue behind pre-ready init commands (strict FIFO).
+      postToMain {
+        drainPendingScriptsOnMain(wvToDrain)
+      }
+    }
+  }
+
+  private fun drainPendingScriptsOnMain(expectedWv: WebView) {
+    while (true) {
+      val batch = synchronized(lock) {
+        val currentWv = webViewRef?.get()
+        if (currentWv !== expectedWv) {
+          isDrainingReadyQueue = false
+          return
         }
+        if (pendingScripts.isEmpty()) {
+          isPageLoaded = true
+          isDrainingReadyQueue = false
+          return
+        }
+        val copy = pendingScripts.toList()
+        pendingScripts.clear()
+        copy
+      }
+      for (script in batch) {
+        if (webView !== expectedWv) {
+          synchronized(lock) { isDrainingReadyQueue = false }
+          return
+        }
+        evaluateJsOnWebView(expectedWv, script)
       }
     }
   }
@@ -81,6 +120,9 @@ class ThreeJsWebViewBackend : MiyukiViewportBackend {
       if (currentWv != null && isPageLoaded) {
         currentWv
       } else {
+        while (pendingScripts.size >= MAX_PENDING_SCRIPTS) {
+          pendingScripts.removeAt(0)
+        }
         pendingScripts.add(script)
         null
       }
@@ -98,16 +140,41 @@ class ThreeJsWebViewBackend : MiyukiViewportBackend {
     dispatchToWebView(wv, buildScript())
   }
 
+  private fun isOnMainLooper(): Boolean {
+    isMainLooperProviderForTest?.let { return it() }
+    return runCatching {
+      val main = Looper.getMainLooper()
+      if (main == null) mainPostForTest == null else Looper.myLooper() === main
+    }.getOrDefault(false)
+  }
+
+  private fun postToMain(block: () -> Unit) {
+    val testPoster = mainPostForTest
+    if (testPoster != null) {
+      testPoster(Runnable { block() })
+    } else {
+      mainHandler.post(block)
+    }
+  }
+
+  private fun evaluateJsOnWebView(wv: WebView, script: String) {
+    val testEval = evaluateJavascriptForTest
+    if (testEval != null) {
+      testEval(wv, script)
+    } else {
+      wv.evaluateJavascript(script, null)
+    }
+  }
+
   private fun dispatchToWebView(wv: WebView, script: String) {
-    val isMain = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
-    if (isMain) {
+    if (isOnMainLooper()) {
       if (webView === wv) {
-        wv.evaluateJavascript(script, null)
+        evaluateJsOnWebView(wv, script)
       }
     } else {
-      mainHandler.post {
+      postToMain {
         if (webView === wv) {
-          wv.evaluateJavascript(script, null)
+          evaluateJsOnWebView(wv, script)
         }
       }
     }
@@ -127,8 +194,9 @@ class ThreeJsWebViewBackend : MiyukiViewportBackend {
   override fun setGesture(gesture: String, durationSec: Float) =
     evalJs(MiyukiBridgeScriptBuilder.buildSetGesture(gesture, durationSec))
 
-  override fun setViseme(vowel: String?, weight: Float) =
-    evalJs(MiyukiBridgeScriptBuilder.buildSetViseme(vowel, weight))
+  override fun setViseme(vowel: String?, weight: Float) {
+    evalTransientJsIfReady { MiyukiBridgeScriptBuilder.buildSetViseme(vowel, weight) }
+  }
 
   override fun setSpeaking(speaking: Boolean) =
     evalJs(MiyukiBridgeScriptBuilder.buildSetSpeaking(speaking))
@@ -142,8 +210,9 @@ class ThreeJsWebViewBackend : MiyukiViewportBackend {
   override fun setEnvironmentPreset(preset: String) =
     evalJs(MiyukiBridgeScriptBuilder.buildSetEnvironmentPreset(preset))
 
-  override fun setLookAtTarget(normX: Float, normY: Float, active: Boolean) =
-    evalJs(MiyukiBridgeScriptBuilder.buildSetLookAtTarget(normX, normY, active))
+  override fun setLookAtTarget(normX: Float, normY: Float, active: Boolean) {
+    evalTransientJsIfReady { MiyukiBridgeScriptBuilder.buildSetLookAtTarget(normX, normY, active) }
+  }
 
   override fun setArPassthrough(enabled: Boolean) =
     evalJs(MiyukiBridgeScriptBuilder.buildSetArPassthrough(enabled))

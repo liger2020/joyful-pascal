@@ -204,32 +204,35 @@ namespace JoyfulPascal.Desktop.Creative
         public static string FindMocapPythonExecutable()
         {
             string envPy = Environment.GetEnvironmentVariable("JP_MOCAP_PYTHON");
-            if (!string.IsNullOrWhiteSpace(envPy) && File.Exists(envPy)) return Path.GetFullPath(envPy);
+            if (MixamoFbxImportService.TryValidatePythonExecutablePath(envPy, out string validEnvPy))
+            {
+                return validEnvPy;
+            }
+            string configuredPy = MixamoFbxImportService.FindConfiguredPythonExecutable();
+            if (!string.IsNullOrEmpty(configuredPy))
+            {
+                return configuredPy;
+            }
             const string defaultPy = @"C:\Users\super\Documents\ComfyUI_3D_env\Scripts\python.exe";
-            if (File.Exists(defaultPy)) return defaultPy;
+            if (MixamoFbxImportService.TryValidatePythonExecutablePath(defaultPy, out string validDefaultPy))
+            {
+                return validDefaultPy;
+            }
             return null;
         }
 
         public static string FindEncoderScriptPath()
         {
-            foreach (string root in EnumerateSearchRoots())
-            {
-                var dir = new DirectoryInfo(root);
-                for (int i = 0; i < 6 && dir != null; i++)
-                {
-                    string candidate = Path.Combine(dir.FullName, "tools", "mocap", "encode_mv_mp4.py");
-                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-                    dir = dir.Parent;
-                }
-            }
-            return null;
+            return FindEncoderScriptPath(trustedRootsOverride: null);
         }
 
-        private static IEnumerable<string> EnumerateSearchRoots()
+        public static string FindEncoderScriptPath(IEnumerable<string> trustedRootsOverride)
         {
-            if (!string.IsNullOrEmpty(Application.dataPath)) yield return Application.dataPath;
-            yield return Directory.GetCurrentDirectory();
-            yield return AppDomain.CurrentDomain.BaseDirectory;
+            return MixamoFbxImportService.FindTrustedToolScriptPath(
+                trustedRootsOverride,
+                "tools",
+                "mocap",
+                "encode_mv_mp4.py");
         }
 
         private static bool IsSafePath(string path)

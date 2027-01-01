@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.joyfulpascal.companion.ai.QuantizedVector
 import com.joyfulpascal.companion.ai.StudyConceptGraph
 import com.joyfulpascal.companion.ai.StudyDenseVectorMath
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -32,6 +33,11 @@ internal data class PreparedRagSqliteSync(
   val encFsrsCards: List<Pair<FsrsCardState, String>>
 )
 
+internal data class RagSqliteSyncSnapshot(
+  val encMeta: String?,
+  val encFsrsCards: List<Triple<String, String, String>>
+)
+
 internal class RagVaultDatabaseHelper(
   context: Context,
   private val json: Json,
@@ -44,6 +50,36 @@ internal class RagVaultDatabaseHelper(
     private const val TAG = "RagVaultDatabaseHelper"
 
     private const val META_KEY_STATE = "vault_meta"
+
+    internal fun configureWalPragmas(
+      enableWal: () -> Unit,
+      execSql: (String) -> Unit,
+      queryAndStep: (String) -> Unit
+    ) {
+      enableWal()
+      val syncPragma = "PRAGMA synchronous = ${ChatAndMemoryStore.SQLITE_SYNCHRONOUS_MODE}"
+      runCatching { execSql(syncPragma) }.onFailure { queryAndStep(syncPragma) }
+      val checkpointPragma = "PRAGMA wal_autocheckpoint = ${ChatAndMemoryStore.SQLITE_WAL_AUTOCHECKPOINT_PAGES}"
+      runCatching { execSql(checkpointPragma) }.onFailure { queryAndStep(checkpointPragma) }
+    }
+
+    internal fun deleteReplacedDocumentChildren(
+      deleteFn: (table: String, whereClause: String, whereArgs: Array<String>) -> Unit,
+      docId: String
+    ) {
+      val args = arrayOf(docId)
+      deleteFn("rag_chunks", "doc_id = ?", args)
+      deleteFn("rag_chunk_vectors", "doc_id = ?", args)
+    }
+  }
+
+  private val closeCount = AtomicInteger(0)
+
+  internal fun closeCountForTest(): Int = closeCount.get()
+
+  override fun close() {
+    closeCount.incrementAndGet()
+    runCatching { super.close() }
   }
 
   @Volatile var hadEncryptedReadFailure: Boolean = false
@@ -72,9 +108,11 @@ internal class RagVaultDatabaseHelper(
   override fun onConfigure(db: SQLiteDatabase) {
     super.onConfigure(db)
     runCatching {
-      db.enableWriteAheadLogging()
-      db.rawQuery("PRAGMA synchronous = ${ChatAndMemoryStore.SQLITE_SYNCHRONOUS_MODE}", null)?.close()
-      db.rawQuery("PRAGMA wal_autocheckpoint = ${ChatAndMemoryStore.SQLITE_WAL_AUTOCHECKPOINT_PAGES}", null)?.close()
+      configureWalPragmas(
+        enableWal = { db.enableWriteAheadLogging() },
+        execSql = { sql -> db.execSQL(sql) },
+        queryAndStep = { sql -> db.rawQuery(sql, null).use { it.moveToFirst() } }
+      )
     }.onFailure { err ->
       if (err.message?.contains("not mocked", ignoreCase = true) != true) {
         safeRepoLogW(TAG, "Failed configuring WAL on $DATABASE_NAME", err)
@@ -167,7 +205,7 @@ internal class RagVaultDatabaseHelper(
   fun checkpointWalPassive(): Boolean {
     val db = openWritableOrNull() ?: return false
     return runCatching {
-      db.rawQuery("PRAGMA wal_checkpoint(PASSIVE)", null)?.use { it.moveToFirst() }
+      db.rawQuery("PRAGMA wal_checkpoint(PASSIVE)", null).use { it.moveToFirst() }
       true
     }.getOrElse { false }
   }
@@ -370,7 +408,10 @@ internal class RagVaultDatabaseHelper(
           put("metadata_enc", encHeader)
         }
         db.insertWithOnConflict("rag_documents", null, docCv, SQLiteDatabase.CONFLICT_REPLACE)
-        db.delete("rag_chunks", "doc_id = ?", arrayOf(doc.docId))
+        deleteReplacedDocumentChildren(
+          { table, whereClause, whereArgs -> db.delete(table, whereClause, whereArgs) },
+          doc.docId
+        )
         for ((ch, encCh) in encChunks) {
           val chCv = ContentValues().apply {
             put("chunk_id", ch.chunkId)
@@ -440,6 +481,51 @@ internal class RagVaultDatabaseHelper(
         val fcCv = ContentValues().apply {
           put("card_key", card.cardKey)
           put("doc_id", card.docId)
+          put("payload_enc", encCard)
+        }
+        db.insertWithOnConflict("rag_fsrs_cards", null, fcCv, SQLiteDatabase.CONFLICT_REPLACE)
+      }
+      db.setTransactionSuccessful()
+    } finally {
+      db.endTransaction()
+    }
+  }
+
+  fun snapshotSyncMetadataAndFsrsOrNull(): RagSqliteSyncSnapshot? {
+    val db = openWritableOrNull() ?: return null
+    return runCatching {
+      var encMeta: String? = null
+      db.rawQuery("SELECT payload_enc FROM rag_meta WHERE meta_key = ?", arrayOf(META_KEY_STATE)).use { cur ->
+        if (cur.moveToFirst()) encMeta = cur.getString(0)
+      }
+      val cards = ArrayList<Triple<String, String, String>>()
+      db.rawQuery("SELECT card_key, doc_id, payload_enc FROM rag_fsrs_cards", null).use { cur ->
+        while (cur.moveToNext()) {
+          cards.add(Triple(cur.getString(0), cur.getString(1), cur.getString(2)))
+        }
+      }
+      RagSqliteSyncSnapshot(encMeta, cards)
+    }.getOrNull()
+  }
+
+  fun restoreSyncMetadataAndFsrs(snapshot: RagSqliteSyncSnapshot) {
+    val db = openWritableOrNull() ?: return
+    db.beginTransaction()
+    try {
+      if (snapshot.encMeta == null) {
+        db.delete("rag_meta", "meta_key = ?", arrayOf(META_KEY_STATE))
+      } else {
+        val metaCv = ContentValues().apply {
+          put("meta_key", META_KEY_STATE)
+          put("payload_enc", snapshot.encMeta)
+        }
+        db.insertWithOnConflict("rag_meta", null, metaCv, SQLiteDatabase.CONFLICT_REPLACE)
+      }
+      db.delete("rag_fsrs_cards", null, null)
+      for ((cardKey, docId, encCard) in snapshot.encFsrsCards) {
+        val fcCv = ContentValues().apply {
+          put("card_key", cardKey)
+          put("doc_id", docId)
           put("payload_enc", encCard)
         }
         db.insertWithOnConflict("rag_fsrs_cards", null, fcCv, SQLiteDatabase.CONFLICT_REPLACE)

@@ -327,13 +327,15 @@ fun VrmWebViewViewport(
         webView.setBackgroundColor(if (isTransparent) android.graphics.Color.TRANSPARENT else "#0D1322".toColorInt())
       },
       onRelease = { webView ->
+        // BP-24: Detach controller BEFORE destroying WebView (matching onRenderProcessGone)
+        // so concurrent evaluateJavascript calls never target a destroyed WebView.
+        controller.detachWebView()
         runCatching {
           webView.removeJavascriptInterface("AndroidBridge")
           webView.loadUrl("about:blank")
           webView.stopLoading()
           webView.destroy()
         }
-        controller.detachWebView()
       }
     )
   }

@@ -24,7 +24,10 @@ namespace JoyfulPascal.Desktop.Sync
     public sealed class LanContinuousMeshSyncService : IDisposable
     {
         public const int MaxConcurrentMeshClients = 4;
+        public const int MaxPreAuthClients = 4;
+        public const int MaxConcurrentClientsPerIp = 2;
         public const int DefaultClientIoTimeoutMs = 15000;
+        public const int DefaultPreAuthHandshakeTimeoutMs = 3000;
         public const int MaxTrackedHelloNonces = 4096;
         public const int MaxStagingPartFiles = 8;
         public const long MaxTotalStagingBytes = 128L * 1024L * 1024L;
@@ -52,7 +55,12 @@ namespace JoyfulPascal.Desktop.Sync
         private readonly object _stateLock = new object();
         private readonly object _storageSyncLock = new object();
         private readonly ConcurrentQueue<Action> _mainThreadQueue = new ConcurrentQueue<Action>();
+        private readonly SemaphoreSlim _preAuthGate = new SemaphoreSlim(MaxPreAuthClients, MaxPreAuthClients);
         private readonly SemaphoreSlim _clientGate = new SemaphoreSlim(MaxConcurrentMeshClients, MaxConcurrentMeshClients);
+        private readonly object _perIpGate = new object();
+        private readonly Dictionary<string, int> _activeClientsByIp = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<Task, byte> _acceptLoopTasks = new ConcurrentDictionary<Task, byte>();
+        private readonly ConcurrentDictionary<Task, byte> _inFlightClientTasks = new ConcurrentDictionary<Task, byte>();
         private readonly Dictionary<string, long> _seenHelloNonces = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<CancellationTokenSource>> _activePeerSessionCts =
             new Dictionary<string, List<CancellationTokenSource>>(StringComparer.Ordinal);
@@ -71,6 +79,8 @@ namespace JoyfulPascal.Desktop.Sync
 
         internal ISystemClock Clock => _clock;
         public int ClientIoTimeoutMsOverride { get; set; } = DefaultClientIoTimeoutMs;
+        public int PreAuthHandshakeTimeoutMsOverride { get; set; } = DefaultPreAuthHandshakeTimeoutMs;
+        public int MaxClientsPerIpOverride { get; set; } = MaxConcurrentClientsPerIp;
 
         public bool IsListening { get { lock (_stateLock) return _listener != null; } }
         public bool AutoMeshEnabled { get { lock (_stateLock) return _peerStore != null && _peerStore.autoMeshEnabled; } }
@@ -83,6 +93,8 @@ namespace JoyfulPascal.Desktop.Sync
         public int BinaryChunksTransferred { get { lock (_stateLock) return _binaryChunksTransferred; } }
         public string ActiveTransferSummary { get { lock (_stateLock) return _activeTransferSummary; } }
         public bool IsBinaryTransferInProgress => _sessionHandler.IsBinaryTransferInProgress;
+        public int ActiveAssetTransferLockCount => _sessionHandler.ActiveAssetTransferLockCount;
+        public int InFlightClientTaskCount => _inFlightClientTasks.Count;
         public Func<string, string> WellbeingStateMergeHandler { get; set; }
         public Func<string> WellbeingStateExportHandler { get; set; }
         public Action WellbeingStateChangedMainThreadCallback { get; set; }
@@ -397,16 +409,6 @@ namespace JoyfulPascal.Desktop.Sync
 
         public bool StartMeshListener(IPAddress bindAddressOverride = null, int portOverride = 0)
         {
-            if (_disposed) return false;
-            if (ActivePeerCount == 0)
-            {
-                lock (_stateLock) _statusText = "Cannot start LAN Mesh without an active paired peer.";
-                PublishStateChanged();
-                return false;
-            }
-
-            StopMeshListener(null);
-
             IPAddress bindAddr = bindAddressOverride;
             if (bindAddr == null)
             {
@@ -422,25 +424,116 @@ namespace JoyfulPascal.Desktop.Sync
             }
 
             int requestedPort = portOverride > 0 ? Math.Clamp(portOverride, 1, 65535) : 0;
-            var listener = new TcpListener(bindAddr, requestedPort);
-            listener.Start();
-            int actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-            var cts = new CancellationTokenSource();
+
+            TcpListener prevListener = null;
+            CancellationTokenSource prevCts = null;
+            List<CancellationTokenSource> prevPeerSessions = null;
+            bool noPeers = false;
 
             lock (_stateLock)
             {
-                _listener = listener;
-                _listenCts = cts;
-                _boundHost = bindAddr.ToString();
-                _boundPort = actualPort;
-                _peerStore.autoMeshEnabled = true;
-                _peerStore.preferredPort = actualPort;
-                PersistPeersLocked();
-                _statusText = $"LAN Mesh active on {_boundHost}:{_boundPort} ({ActivePeerCount} peer(s)).";
+                if (_disposed) return false;
+                if (ActivePeerCount == 0)
+                {
+                    _statusText = "Cannot start LAN Mesh without an active paired peer.";
+                    noPeers = true;
+                }
+                else
+                {
+                    prevListener = _listener;
+                    prevCts = _listenCts;
+                    _listener = null;
+                    _listenCts = null;
+                    _boundHost = string.Empty;
+                    _boundPort = 0;
+                    if (_activePeerSessionCts.Count > 0)
+                    {
+                        prevPeerSessions = new List<CancellationTokenSource>();
+                        foreach (var list in _activePeerSessionCts.Values) prevPeerSessions.AddRange(list);
+                        _activePeerSessionCts.Clear();
+                    }
+                }
+            }
+
+            if (noPeers)
+            {
+                PublishStateChanged();
+                return false;
+            }
+
+            CancelSessionsSafe(prevPeerSessions);
+            if (prevCts != null)
+            {
+                SafeExecution.TryBestEffort(() => prevCts.Cancel());
+                SafeExecution.TryBestEffort(() => prevCts.Dispose());
+            }
+            if (prevListener != null)
+            {
+                SafeExecution.TryBestEffort(() => prevListener.Stop());
+            }
+
+            TcpListener listener = null;
+            CancellationTokenSource cts = null;
+            TcpListener displacedListener = null;
+            CancellationTokenSource displacedCts = null;
+            CancellationToken listenToken;
+
+            lock (_stateLock)
+            {
+                if (_disposed || ActivePeerCount == 0)
+                {
+                    return false;
+                }
+
+                displacedListener = _listener;
+                displacedCts = _listenCts;
+                _listener = null;
+                _listenCts = null;
+
+                listener = new TcpListener(bindAddr, requestedPort);
+                try
+                {
+                    listener.Start();
+                    int actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                    cts = new CancellationTokenSource();
+
+                    _listener = listener;
+                    _listenCts = cts;
+                    _boundHost = bindAddr.ToString();
+                    _boundPort = actualPort;
+                    _peerStore.autoMeshEnabled = true;
+                    _peerStore.preferredPort = actualPort;
+                    PersistPeersLocked();
+                    _statusText = $"LAN Mesh active on {_boundHost}:{_boundPort} ({ActivePeerCount} peer(s)).";
+                    listenToken = cts.Token;
+                }
+                catch
+                {
+                    SafeExecution.TryBestEffort(() => listener.Stop());
+                    SafeExecution.TryBestEffort(() => cts?.Dispose());
+                    throw;
+                }
+            }
+
+            if (displacedCts != null)
+            {
+                SafeExecution.TryBestEffort(() => displacedCts.Cancel());
+                SafeExecution.TryBestEffort(() => displacedCts.Dispose());
+            }
+            if (displacedListener != null)
+            {
+                SafeExecution.TryBestEffort(() => displacedListener.Stop());
             }
 
             PublishStateChanged();
-            AcceptLoopAsync(listener, cts.Token).SafeFireAndForget("LanMeshAcceptLoop");
+            Task acceptTask = AcceptLoopAsync(listener, listenToken);
+            _acceptLoopTasks.TryAdd(acceptTask, 0);
+            _ = acceptTask.ContinueWith(
+                t => _acceptLoopTasks.TryRemove(t, out _),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            acceptTask.SafeFireAndForget("LanMeshAcceptLoop");
             return true;
         }
 
@@ -790,6 +883,16 @@ namespace JoyfulPascal.Desktop.Sync
             return (true, encKey, macKey, string.Empty);
         }
 
+        public static string NormalizeRemoteIpKey(IPAddress address)
+        {
+            if (address == null) return "unknown";
+            if (address.IsIPv4MappedToIPv6)
+            {
+                address = address.MapToIPv4();
+            }
+            return address.ToString();
+        }
+
         private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
@@ -803,32 +906,77 @@ namespace JoyfulPascal.Desktop.Sync
                 catch (SocketException) { break; }
                 catch (Exception) { break; }
 
-                bool acquired = false;
-                try
-                {
-                    acquired = await _clientGate.WaitAsync(0, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    SafeExecution.TryBestEffort(() => client.Close());
-                    break;
-                }
-
-                if (!acquired)
+                string remoteIp = NormalizeRemoteIpKey((client.Client?.RemoteEndPoint as IPEndPoint)?.Address);
+                if (!TryAcquirePerIpSlot(remoteIp))
                 {
                     SafeExecution.TryBestEffort(() => client.Close());
                     continue;
                 }
 
-                HandleClientWithGateAsync(client, ct).SafeFireAndForget("LanMeshClient");
+                bool acquiredPreAuth = false;
+                try
+                {
+                    acquiredPreAuth = await _preAuthGate.WaitAsync(0, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    ReleasePerIpSlot(remoteIp);
+                    SafeExecution.TryBestEffort(() => client.Close());
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    ReleasePerIpSlot(remoteIp);
+                    SafeExecution.TryBestEffort(() => client.Close());
+                    break;
+                }
+
+                if (!acquiredPreAuth)
+                {
+                    ReleasePerIpSlot(remoteIp);
+                    SafeExecution.TryBestEffort(() => client.Close());
+                    continue;
+                }
+
+                Task clientTask = HandleClientWithGateAsync(client, remoteIp, ct);
+                _inFlightClientTasks.TryAdd(clientTask, 0);
+                _ = clientTask.ContinueWith(
+                    t => _inFlightClientTasks.TryRemove(t, out _),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                clientTask.SafeFireAndForget("LanMeshClient");
             }
         }
 
-        private async Task HandleClientWithGateAsync(TcpClient client, CancellationToken listenerCt)
+        private async Task HandleClientWithGateAsync(TcpClient client, string remoteIp, CancellationToken listenerCt)
         {
+            bool holdsPreAuth = true;
+            bool holdsAuthSlot = false;
             try
             {
-                await _sessionHandler.HandleClientSessionAsync(client, listenerCt).ConfigureAwait(false);
+                await _sessionHandler.HandleClientSessionAsync(
+                    client,
+                    listenerCt,
+                    async ct =>
+                    {
+                        bool acquiredAuth = false;
+                        try
+                        {
+                            acquiredAuth = await _clientGate.WaitAsync(0, ct).ConfigureAwait(false);
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            acquiredAuth = false;
+                        }
+                        holdsAuthSlot = acquiredAuth;
+                        if (holdsPreAuth)
+                        {
+                            holdsPreAuth = false;
+                            SafeExecution.TryBestEffort(() => _preAuthGate.Release());
+                        }
+                        return acquiredAuth;
+                    }).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -837,7 +985,33 @@ namespace JoyfulPascal.Desktop.Sync
             finally
             {
                 SafeExecution.TryBestEffort(() => client.Close());
-                SafeExecution.TryBestEffort(() => _clientGate.Release());
+                if (holdsPreAuth) SafeExecution.TryBestEffort(() => _preAuthGate.Release());
+                if (holdsAuthSlot) SafeExecution.TryBestEffort(() => _clientGate.Release());
+                ReleasePerIpSlot(remoteIp);
+            }
+        }
+
+        private bool TryAcquirePerIpSlot(string ipKey)
+        {
+            int cap = Math.Max(1, MaxClientsPerIpOverride);
+            lock (_perIpGate)
+            {
+                _activeClientsByIp.TryGetValue(ipKey, out int count);
+                if (count >= cap) return false;
+                _activeClientsByIp[ipKey] = count + 1;
+                return true;
+            }
+        }
+
+        private void ReleasePerIpSlot(string ipKey)
+        {
+            lock (_perIpGate)
+            {
+                if (_activeClientsByIp.TryGetValue(ipKey, out int count))
+                {
+                    if (count <= 1) _activeClientsByIp.Remove(ipKey);
+                    else _activeClientsByIp[ipKey] = count - 1;
+                }
             }
         }
 
@@ -902,7 +1076,12 @@ namespace JoyfulPascal.Desktop.Sync
                             }
                             else
                             {
-                                _seenHelloNonces[replayKey] = nowMs;
+                                // SEC-09: Retain handshake nonces for at least 2 * HandshakeSkewMs (and never
+                                // evict before clientTs + HandshakeSkewMs) so ahead-of-clock frames cannot replay.
+                                long retainUntilMs = Math.Max(
+                                    nowMs + (2L * LanMeshCaps.HandshakeSkewMs),
+                                    clientTs + LanMeshCaps.HandshakeSkewMs);
+                                _seenHelloNonces[replayKey] = retainUntilMs;
                                 sessionLtkB64 = peer.longTermKeyB64;
                                 binaryAllowed = peer.binarySyncEnabled;
                                 RegisterActivePeerSessionLocked(peerId, sessionCts);
@@ -1019,7 +1198,7 @@ namespace JoyfulPascal.Desktop.Sync
             var expired = new List<string>();
             foreach (var kvp in _seenHelloNonces)
             {
-                if (Math.Abs(nowMs - kvp.Value) > LanMeshCaps.HandshakeSkewMs)
+                if (nowMs > kvp.Value || (kvp.Value - nowMs) > (4L * LanMeshCaps.HandshakeSkewMs))
                 {
                     expired.Add(kvp.Key);
                 }
@@ -1339,11 +1518,43 @@ namespace JoyfulPascal.Desktop.Sync
                 ActiveTransferSummary));
         }
 
+        private static void DrainTrackedTasks(ConcurrentDictionary<Task, byte> tasks, int timeoutMs)
+        {
+            var pending = new List<Task>();
+            foreach (var kvp in tasks)
+            {
+                if (kvp.Key != null && !kvp.Key.IsCompleted)
+                {
+                    pending.Add(kvp.Key);
+                }
+            }
+            if (pending.Count == 0) return;
+
+            try
+            {
+                Task.WaitAll(pending.ToArray(), Math.Clamp(timeoutMs, 50, 5000));
+            }
+            catch (AggregateException)
+            {
+                // Faults/cancellations already handled inside each worker task
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during shutdown
+            }
+        }
+
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            lock (_stateLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+            }
             StopMeshListener(null);
+            DrainTrackedTasks(_acceptLoopTasks, 1000);
+            DrainTrackedTasks(_inFlightClientTasks, 1500);
+            SafeExecution.TryBestEffort(() => _preAuthGate.Dispose());
             SafeExecution.TryBestEffort(() => _clientGate.Dispose());
             SafeExecution.TryBestEffort(() => _sessionHandler.Dispose());
         }

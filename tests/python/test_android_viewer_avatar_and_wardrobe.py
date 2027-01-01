@@ -915,3 +915,157 @@ def test_u7_motion_matching_and_ar_depth_v8():
     payload = _extract_pre_json(dom, "u7-results")
     assert payload["failures"] == [], f"U7 Motion Matching & AR Depth V8 checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 7
+
+
+def test_v8_bp17_mtoon_v1_factor_rim_tuning_and_bp18_wardrobe_midload_swap() -> None:
+    """BP-17 & BP-18 regression: real @pixiv/three-vrm v3 MToonMaterial *Factor rim properties
+    must be applied by loader.js & pbrStyle.js, and wardrobeStudio.js must preserve custom .glb
+    slot bindings when switching avatars mid-load."""
+    test_glb = _build_minimal_test_accessory_glb()
+    runner_html = """<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <pre id="bp17-18-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import { MToonMaterial } from '@pixiv/three-vrm';
+    import { viewerState, boneMap } from './src/state.js';
+    import { applyDefaultMToonRimTuning } from './src/loader.js';
+    import { applyAnimeMToonRimDefaults } from './src/pbrStyle.js';
+    import {
+      setModularAccessory,
+      detachWardrobeStudioFromCurrentAvatar,
+      reattachWardrobeStudioToCurrentAvatar,
+      getWardrobeStudioDiagnostics,
+    } from './src/wardrobeStudio.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(`${name}${detail ? ': ' + detail : ''}`);
+    }
+
+    async function run() {
+      try {
+        // 1. BP-17: Real @pixiv/three-vrm v3 MToonMaterial uses *Factor properties (NOT VRM 0.x names)
+        const miyukiMat = new MToonMaterial();
+        check('bp17_vrm3_has_factor_props',
+          miyukiMat.parametricRimColorFactor !== undefined &&
+          miyukiMat.parametricRimFresnelPowerFactor !== undefined &&
+          miyukiMat.parametricRimLiftFactor !== undefined &&
+          miyukiMat.rimLightingMixFactor !== undefined &&
+          miyukiMat.parametricRimColor === undefined);
+
+        applyDefaultMToonRimTuning(miyukiMat, true);
+        check('bp17_loader_miyuki_rim_color', miyukiMat.parametricRimColorFactor.getHex() === 0x6ee7b7,
+          miyukiMat.parametricRimColorFactor.getHexString());
+        check('bp17_loader_miyuki_fresnel', Math.abs(miyukiMat.parametricRimFresnelPowerFactor - 4.2) < 1e-4,
+          String(miyukiMat.parametricRimFresnelPowerFactor));
+        check('bp17_loader_miyuki_lift', Math.abs(miyukiMat.parametricRimLiftFactor - 0.08) < 1e-4,
+          String(miyukiMat.parametricRimLiftFactor));
+        check('bp17_loader_miyuki_mix', Math.abs(miyukiMat.rimLightingMixFactor - 0.65) < 1e-4,
+          String(miyukiMat.rimLightingMixFactor));
+
+        const guestMat = new MToonMaterial();
+        applyDefaultMToonRimTuning(guestMat, false);
+        check('bp17_loader_guest_rim_color', guestMat.parametricRimColorFactor.getHex() === 0xf1f5f9,
+          guestMat.parametricRimColorFactor.getHexString());
+
+        // Also verify pbrStyle.applyAnimeMToonRimDefaults mutates *Factor properties on a real MToonMaterial mesh
+        const pbrRoot = new THREE.Group();
+        pbrRoot.name = 'custom_guest_avatar';
+        const pbrMat = new MToonMaterial();
+        pbrMat.name = 'Body_Mat';
+        pbrMat.parametricRimColorFactor.setHex(0x000000);
+        pbrMat.parametricRimFresnelPowerFactor = 1.0;
+        pbrMat.parametricRimLiftFactor = 0.0;
+        pbrMat.rimLightingMixFactor = 0.0;
+        const pbrMesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), pbrMat);
+        pbrRoot.add(pbrMesh);
+        applyAnimeMToonRimDefaults(pbrRoot, 'custom_guest.vrm');
+        check('bp17_pbrstyle_applies_factor_props',
+          pbrMat.parametricRimFresnelPowerFactor > 3.0 &&
+          pbrMat.rimLightingMixFactor >= 0.60,
+          `fresnel=${pbrMat.parametricRimFresnelPowerFactor}, mix=${pbrMat.rimLightingMixFactor}`);
+        pbrMesh.geometry.dispose();
+        pbrMat.dispose();
+        miyukiMat.dispose();
+        guestMat.dispose();
+
+        // 2. BP-18: wardrobeStudio mid-load avatar swap must preserve custom .glb slot binding
+        const avatar1 = new THREE.Group();
+        avatar1.name = 'Avatar_One';
+        const head1 = new THREE.Object3D();
+        avatar1.add(head1);
+        viewerState.currentModelRoot = avatar1;
+        boneMap.head = head1;
+
+        // Start async custom .glb load on Avatar 1 (does NOT await before avatar swap!)
+        const inFlightPromise = setModularAccessory('Headwear', '/__test_accessory.glb');
+        check('bp18_binding_persisted_before_await',
+          getWardrobeStudioDiagnostics().slotBindings.Headwear === '/__test_accessory.glb',
+          JSON.stringify(getWardrobeStudioDiagnostics().slotBindings));
+
+        // Immediately switch to Avatar 2 while Avatar 1's load is still in flight
+        detachWardrobeStudioFromCurrentAvatar();
+        const avatar2 = new THREE.Group();
+        avatar2.name = 'Avatar_Two';
+        const head2 = new THREE.Object3D();
+        avatar2.add(head2);
+        viewerState.currentModelRoot = avatar2;
+        boneMap.head = head2;
+        reattachWardrobeStudioToCurrentAvatar();
+
+        // Wait for both stale Avatar 1 load (rejected cleanly) and reattached Avatar 2 load to settle
+        await inFlightPromise;
+        for (let i = 0; i < 40 && getWardrobeStudioDiagnostics().activeSlotIds.Headwear !== '/__test_accessory.glb'; i++) {
+          await fetch('/__wall_sleep?w=' + i);
+        }
+        const diagAfterSwap = getWardrobeStudioDiagnostics();
+        check('bp18_midload_swap_preserved_binding',
+          diagAfterSwap.slotBindings.Headwear === '/__test_accessory.glb',
+          JSON.stringify(diagAfterSwap));
+        check('bp18_midload_swap_mounted_on_new_avatar',
+          diagAfterSwap.activeSlotIds.Headwear === '/__test_accessory.glb' &&
+          diagAfterSwap.activeLayerCount >= 1,
+          JSON.stringify(diagAfterSwap));
+
+        detachWardrobeStudioFromCurrentAvatar();
+        viewerState.currentModelRoot = null;
+      } catch (err) {
+        results.total++;
+        results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+      }
+      document.getElementById('bp17-18-results').textContent = JSON.stringify(results);
+    }
+
+    run();
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__bp17_18_runner.html",
+        {
+            "/__bp17_18_runner.html": runner_html.encode("utf-8"),
+            "/__test_accessory.glb": test_glb,
+        },
+        virtual_time_budget_ms=6000,
+    )
+    payload = _extract_pre_json(dom, "bp17-18-results")
+    assert payload["failures"] == [], f"BP-17/BP-18 V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 9

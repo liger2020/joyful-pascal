@@ -252,6 +252,12 @@ internal class RagKnowledgeStoreManager(
   val isEncryptedSqliteActive: Boolean
     get() = sqliteVault?.isSqliteOperational() == true
 
+  fun close() = synchronized(repoLock) {
+    runCatching { sqliteVault?.close() }
+  }
+
+  internal fun sqliteHelperCloseCountForTest(): Int = sqliteVault?.closeCountForTest() ?: 0
+
   fun checkpointWalPassive(): Boolean = synchronized(repoLock) {
     sqliteVault?.checkpointWalPassive() ?: false
   }
@@ -369,6 +375,13 @@ internal class RagKnowledgeStoreManager(
   internal fun prepareSqliteSyncOrNull(store: RagKnowledgeStore): PreparedRagSqliteSync? =
     sqliteVault?.prepareSyncedMetadataAndFsrsOrNull(sanitizeStore(store))
 
+  internal fun snapshotSqliteSyncOrNull(): RagSqliteSyncSnapshot? =
+    sqliteVault?.snapshotSyncMetadataAndFsrsOrNull()
+
+  internal fun restoreSqliteSyncSnapshot(snapshot: RagSqliteSyncSnapshot) {
+    sqliteVault?.restoreSyncMetadataAndFsrs(snapshot)
+  }
+
   internal fun commitSqliteSyncIfPrepared(prepared: PreparedRagSqliteSync?) {
     if (prepared != null) {
       sqliteVault?.commitPreparedSyncMetadataAndFsrs(prepared)
@@ -383,6 +396,12 @@ internal class RagKnowledgeStoreManager(
     val safe = sanitizeStore(store)
     val activeIds = safe.documents.mapTo(HashSet(safe.documents.size)) { it.docId }
     jvmVectorCache.keys.retainAll(activeIds)
+    for (doc in safe.documents) {
+      val prev = persistedShardFingerprints[doc.docId]
+      if (prev != null && (prev.first != doc.contentHash || prev.second != doc.chunks.size)) {
+        jvmVectorCache.remove(doc.docId)
+      }
+    }
 
     // 1. Persist to encrypted SQLite WAL when available on Android device
     if (sqliteVault != null) {

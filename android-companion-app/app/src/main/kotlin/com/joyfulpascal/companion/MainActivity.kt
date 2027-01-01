@@ -40,19 +40,44 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Strictly whitelists an incoming widget action from Intent extras or `miyuki-widget://action/<token>` URI.
-     * Consumes and strips the extra from [intent] to prevent replay across configuration changes.
+     * SEC-04: Strictly whitelists AND authenticates an incoming widget action from Intent extras
+     * or `miyuki-widget://action/<token>` URI by verifying and consuming a single-use CSPRNG nonce
+     * minted by our non-exported [com.joyfulpascal.companion.widget.WidgetActionTrampolineActivity].
+     * Always strips widget extras/URI from [intent] so unauthenticated external Intents cannot
+     * trigger microphone capture or privileged widget actions and valid tokens cannot replay.
      */
     fun consumeValidatedWidgetAction(intent: Intent?): String? {
       if (intent == null) return null
+      val dataUri = intent.data
+      return consumeValidatedWidgetActionInternal(
+        intent = intent,
+        uriScheme = dataUri?.scheme,
+        uriHost = dataUri?.host,
+        uriPathSegments = dataUri?.pathSegments
+      )
+    }
+
+    internal fun consumeValidatedWidgetActionInternal(
+      intent: Intent,
+      uriScheme: String?,
+      uriHost: String?,
+      uriPathSegments: List<String>?
+    ): String? {
       val fromExtra = intent.getStringExtra(MiyukiWidgetActions.EXTRA_WIDGET_ACTION)
-      val fromUri = intent.data?.let { parseValidatedWidgetUri(it.scheme, it.host, it.pathSegments) }
+      val authNonce = intent.getStringExtra(MiyukiWidgetActions.EXTRA_WIDGET_AUTH_NONCE)
+      val fromUri = parseValidatedWidgetUri(uriScheme, uriHost, uriPathSegments)
       val validated = MiyukiWidgetActions.sanitizeWidgetAction(fromExtra ?: fromUri)
       intent.removeExtra(MiyukiWidgetActions.EXTRA_WIDGET_ACTION)
+      intent.removeExtra(MiyukiWidgetActions.EXTRA_WIDGET_AUTH_NONCE)
       if (fromUri != null) {
         intent.data = null
       }
-      return validated
+      if (validated == null) return null
+      return if (MiyukiWidgetActions.verifyAndConsumeLaunchNonce(authNonce, validated)) {
+        validated
+      } else {
+        null
+      }
     }
   }
 

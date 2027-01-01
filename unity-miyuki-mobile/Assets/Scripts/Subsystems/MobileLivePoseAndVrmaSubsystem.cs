@@ -48,19 +48,22 @@ namespace JoyfulPascal.Mobile
         internal bool IsVrmaActive => _activeVrma != null;
         internal bool IsLivePoseActive => _isLivePoseActive;
 
-        private CancellationToken BeginNewVrmaLoadToken()
+        private CancellationTokenSource BeginNewVrmaLoadCts()
         {
             CancelVrmaLoad();
-            _vrmaLoadCts = new CancellationTokenSource();
-            return _vrmaLoadCts.Token;
+            var cts = new CancellationTokenSource();
+            _vrmaLoadCts = cts;
+            return cts;
         }
 
         internal void CancelVrmaLoad()
         {
-            if (_vrmaLoadCts == null) return;
-            try { _vrmaLoadCts.Cancel(); } catch (ObjectDisposedException) { }
-            _vrmaLoadCts.Dispose();
+            // BP-16: Cancel & detach only; owning async LoadVrmaDanceAsync disposes its CTS in finally.
+            CancellationTokenSource active = _vrmaLoadCts;
             _vrmaLoadCts = null;
+            if (active == null) return;
+            try { active.Cancel(); }
+            catch (ObjectDisposedException) { /* Already completed and disposed by owner */ }
         }
 
         internal void DisposeActiveVrma()
@@ -83,7 +86,8 @@ namespace JoyfulPascal.Mobile
                 _host.Bridge?.NotifyVrmaDanceError("Rejected invalid or missing .vrma dance path.");
                 return;
             }
-            CancellationToken ct = BeginNewVrmaLoadToken();
+            CancellationTokenSource localCts = BeginNewVrmaLoadCts();
+            CancellationToken ct = localCts.Token;
             _host.CancelArWalk(resetPosition: true);
             try
             {
@@ -110,6 +114,11 @@ namespace JoyfulPascal.Mobile
             catch (Exception ex)
             {
                 if (_host != null) _host.Bridge?.NotifyVrmaDanceError($"VRMA load failed: {ex.Message}");
+            }
+            finally
+            {
+                if (ReferenceEquals(_vrmaLoadCts, localCts)) _vrmaLoadCts = null;
+                localCts.Dispose();
             }
         }
 

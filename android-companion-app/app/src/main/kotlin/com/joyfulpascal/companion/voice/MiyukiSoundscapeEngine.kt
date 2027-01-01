@@ -4,12 +4,16 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import com.joyfulpascal.companion.data.SoundscapeSettings
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -133,7 +137,7 @@ object SoundscapePcmSynthesizer {
     var snowLp2: Float = 0f
     var chimeEnvelope: Float = 0f
     var chimeFreq: Float = 1318.51f
-    var currentDuckGain: Float = 1.0f
+    @Volatile var currentDuckGain: Float = 1.0f
     var musicWarmLp: Float = 0f
     var musicWarmLp2: Float = 0f
     var curRainOffset: Float = 0f
@@ -145,7 +149,7 @@ object SoundscapePcmSynthesizer {
     var curFlowPadWarmth: Float = 0f
     var curSleepWarmth: Float = 0f
     var curSleepPinkBed: Float = 0f
-    var curSleepFadeGain: Float = 1f
+    @Volatile var curSleepFadeGain: Float = 1f
     var pinkB0: Float = 0f
     var pinkB1: Float = 0f
     var pinkB2: Float = 0f
@@ -371,12 +375,16 @@ object SoundscapePcmSynthesizer {
 class MiyukiSoundscapeEngine(
   private val scope: CoroutineScope,
   initialSettings: SoundscapeSettings = SoundscapeSettings(),
+  private val audioIoDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val onSettingsPersist: (SoundscapeSettings) -> Unit = {}
 ) {
   private val _uiState = MutableStateFlow(SoundscapeUiState(settings = initialSettings))
   val uiState: StateFlow<SoundscapeUiState> = _uiState.asStateFlow()
 
   private val synthState = SoundscapePcmSynthesizer.SynthState()
+  private val playbackLock = Any()
+  private val playbackGeneration = AtomicLong(0L)
+  private val activeAudioTrack = AtomicReference<AudioTrack?>(null)
   @Volatile private var isDuckingFlag: Boolean = false
   @Volatile private var isShutdown: Boolean = false
   @Volatile private var moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay()
@@ -384,7 +392,11 @@ class MiyukiSoundscapeEngine(
   @Volatile private var sleepProfile: SleepSanctuaryAudioProfile = SleepSanctuaryAudioProfile()
   @Volatile private var roomAcousticProfile: com.joyfulpascal.companion.ai.RoomAcousticProfile =
     com.joyfulpascal.companion.ai.RoomAcousticProfile.DRY_OFF
-  private var playbackJob: Job? = null
+  private var activePlaybackJob: Job? = null
+  private var lastPlaybackJob: Job? = null
+
+  internal var onLoopFrameForTest: (suspend (Long, ShortArray) -> Unit)? = null
+  internal var onLoopLifecycleForTest: ((Long, Boolean) -> Unit)? = null
 
   init {
     if (shouldRunAudioLoop(initialSettings)) {
@@ -528,63 +540,108 @@ class MiyukiSoundscapeEngine(
   }
 
   private fun startPlaybackLoopIfNeeded() {
-    if (isShutdown || playbackJob?.isActive == true) return
-    playbackJob = scope.launch(Dispatchers.Default) {
-      val frameSize = 1024
-      val pcmBuffer = ShortArray(frameSize)
-      val audioTrack = createAudioTrackOrNull(frameSize * 4)
+    synchronized(playbackLock) {
+      if (isShutdown || activePlaybackJob?.isActive == true) return
+      val previousJob = lastPlaybackJob
+      val gen = playbackGeneration.incrementAndGet()
+      val newJob = scope.launch(audioIoDispatcher) {
+        // Serialize restarts: wait for any prior playback loop & its finally cleanup before touching synthState/AudioTrack.
+        previousJob?.cancelAndJoin()
+        if (!isActive || isShutdown || playbackGeneration.get() != gen) return@launch
+        runPlaybackLoop(gen)
+      }
+      activePlaybackJob = newJob
+      lastPlaybackJob = newJob
+    }
+  }
+
+  private suspend fun runPlaybackLoop(gen: Long) {
+    val frameSize = 1024
+    val pcmBuffer = ShortArray(frameSize)
+    var audioTrack: AudioTrack? = null
+    onLoopLifecycleForTest?.invoke(gen, true)
+    try {
+      if (isShutdown || playbackGeneration.get() != gen) return
+      audioTrack = createAudioTrackOrNull(frameSize * 4)
       if (audioTrack != null) {
+        activeAudioTrack.set(audioTrack)
+        if (isShutdown || playbackGeneration.get() != gen) {
+          activeAudioTrack.compareAndSet(audioTrack, null)
+          runCatching { audioTrack.release() }
+          audioTrack = null
+          return
+        }
         runCatching { audioTrack.play() }
       }
-      try {
-        while (isActive && !isShutdown) {
-          val settings = _uiState.value.settings
-          if (!shouldRunAudioLoop(settings)) break
-          val gain = SoundscapePcmSynthesizer.synthesizeFrame(
-            outSamples = pcmBuffer,
-            settings = settings,
-            targetDucking = isDuckingFlag,
-            state = synthState,
-            moodOverlay = moodOverlay,
-            flowProfile = flowProfile,
-            sleepProfile = sleepProfile,
-            roomAcoustics = roomAcousticProfile
-          )
-          _uiState.update { it.copy(currentDuckGain = gain, isDucking = isDuckingFlag) }
-          if (audioTrack != null) {
-            runCatching {
-              audioTrack.write(pcmBuffer, 0, pcmBuffer.size, AudioTrack.WRITE_BLOCKING)
-            }
-          } else {
-            delay(46L)
-          }
-        }
-      } finally {
-        if (audioTrack != null) {
+      while (kotlinx.coroutines.currentCoroutineContext().isActive && !isShutdown && playbackGeneration.get() == gen) {
+        val settings = _uiState.value.settings
+        if (!shouldRunAudioLoop(settings)) break
+        val gain = SoundscapePcmSynthesizer.synthesizeFrame(
+          outSamples = pcmBuffer,
+          settings = settings,
+          targetDucking = isDuckingFlag,
+          state = synthState,
+          moodOverlay = moodOverlay,
+          flowProfile = flowProfile,
+          sleepProfile = sleepProfile,
+          roomAcoustics = roomAcousticProfile
+        )
+        _uiState.update { it.copy(currentDuckGain = gain, isDucking = isDuckingFlag) }
+        val testHook = onLoopFrameForTest
+        if (testHook != null) {
+          testHook(gen, pcmBuffer)
+        } else if (audioTrack != null) {
           runCatching {
-            audioTrack.pause()
-            audioTrack.flush()
-            audioTrack.release()
+            audioTrack.write(pcmBuffer, 0, pcmBuffer.size, AudioTrack.WRITE_BLOCKING)
           }
+        } else {
+          delay(46L)
         }
-        // Reset synth overlay ramps strictly on the playback coroutine thread after AudioTrack stops
-        synthState.curRainOffset = 0f
-        synthState.curSnowOffset = 0f
-        synthState.curChimesOffset = 0f
-        synthState.curNightOffset = 0f
-        synthState.curPadWarmth = 0f
-        synthState.curFlowDrumStrip = 0f
-        synthState.curFlowPadWarmth = 0f
-        synthState.curSleepWarmth = 0f
-        synthState.curSleepPinkBed = 0f
-        synthState.curSleepFadeGain = 1f
       }
+    } finally {
+      if (audioTrack != null) {
+        activeAudioTrack.compareAndSet(audioTrack, null)
+        runCatching {
+          audioTrack.pause()
+          audioTrack.flush()
+          audioTrack.release()
+        }
+      }
+      // Reset synth overlay ramps strictly on the serialized playback coroutine after AudioTrack stops,
+      // preserving active sleep fade gain so a stopped/faded sleep sanctuary never snaps back to 1.0.
+      synthState.curRainOffset = 0f
+      synthState.curSnowOffset = 0f
+      synthState.curChimesOffset = 0f
+      synthState.curNightOffset = 0f
+      synthState.curPadWarmth = 0f
+      synthState.curFlowDrumStrip = 0f
+      synthState.curFlowPadWarmth = 0f
+      synthState.curSleepWarmth = 0f
+      synthState.curSleepPinkBed = 0f
+      val sleepSnap = sleepProfile
+      synthState.curSleepFadeGain = if (sleepSnap.isActive) sleepSnap.sleepFadeGain01 else 1f
+      onLoopLifecycleForTest?.invoke(gen, false)
     }
   }
 
   private fun stopPlaybackLoop() {
-    playbackJob?.cancel()
-    playbackJob = null
+    val jobToCancel = synchronized(playbackLock) {
+      playbackGeneration.incrementAndGet()
+      val j = activePlaybackJob
+      activePlaybackJob = null
+      j
+    }
+    jobToCancel?.cancel()
+    activeAudioTrack.get()?.let { track ->
+      runCatching { track.stop() }
+    }
+  }
+
+  internal fun curSleepFadeGainForTest(): Float = synthState.curSleepFadeGain
+
+  internal suspend fun awaitPlaybackStoppedForTest() {
+    val job = synchronized(playbackLock) { lastPlaybackJob }
+    job?.join()
   }
 
   private fun createAudioTrackOrNull(bufferBytes: Int): AudioTrack? {

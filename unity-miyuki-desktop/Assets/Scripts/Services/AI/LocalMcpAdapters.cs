@@ -324,6 +324,12 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            if (HasUnsafeColonOrAds(trimmed))
+            {
+                error = "Alternate data streams or unsafe colon paths are blocked for calendar .ics files.";
+                return false;
+            }
+
             if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmed))
             {
                 error = "UNC and Windows device paths are blocked for calendar .ics files.";
@@ -597,7 +603,23 @@ namespace JoyfulPascal.Desktop.AI
             "-c", "core.attributesFile=NUL",
             "-c", "diff.external=",
             "-c", "core.pager=cat",
+            "-c", "submodule.recurse=false",
             "--no-optional-locks"
+        };
+
+        private const int MaxSubmoduleScanDepth = 12;
+        private const int MaxSubmoduleDirsScanned = 256;
+        private const int MaxSubmoduleConfigsValidated = 128;
+
+        private static readonly HashSet<string> GitInternalSubdirsToSkip = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "objects",
+            "refs",
+            "logs",
+            "hooks",
+            "info",
+            "branches",
+            "rr-cache"
         };
 
         /// <summary>
@@ -691,41 +713,192 @@ namespace JoyfulPascal.Desktop.AI
             {
                 return false;
             }
+            if (!TryValidateSubmoduleGitConfigs(gitDirPath, out error))
+            {
+                return false;
+            }
 
             string commonDirFile = Path.Combine(gitDirPath, "commondir");
             if (File.Exists(commonDirFile))
             {
-                if (!TryReadSmallGitPointerFile(commonDirFile, 4096, out string rawCommon, out error))
-                {
-                    return false;
-                }
-                string trimmedCommon = rawCommon.Trim();
-                if (string.IsNullOrWhiteSpace(trimmedCommon) ||
-                    LocalIcsCalendarAdapter.HasUnsafeColonOrAds(trimmedCommon) ||
-                    JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmedCommon))
-                {
-                    error = "Unsafe commondir pointer in linked git worktree.";
-                    return false;
-                }
-                string commonDirPath = Path.IsPathRooted(trimmedCommon)
-                    ? Path.GetFullPath(trimmedCommon)
-                    : Path.GetFullPath(Path.Combine(gitDirPath, trimmedCommon));
-                if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(commonDirPath))
-                {
-                    error = "Resolved git commondir contains a symbolic link or junction.";
-                    return false;
-                }
-                if (!TryValidateSingleGitConfigFile(Path.Combine(commonDirPath, "config"), out error))
-                {
-                    return false;
-                }
-                if (!TryValidateSingleGitConfigFile(Path.Combine(commonDirPath, "config.worktree"), out error))
+                if (!TryValidateLinkedCommonDirConfigs(gitDirPath, commonDirFile, validateSubmodules: true, out error))
                 {
                     return false;
                 }
             }
 
             return true;
+        }
+
+        private static bool TryValidateLinkedCommonDirConfigs(
+            string gitDirPath,
+            string commonDirFile,
+            bool validateSubmodules,
+            out string error)
+        {
+            error = string.Empty;
+            if (!TryReadSmallGitPointerFile(commonDirFile, 4096, out string rawCommon, out error))
+            {
+                return false;
+            }
+            string trimmedCommon = rawCommon.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedCommon) ||
+                LocalIcsCalendarAdapter.HasUnsafeColonOrAds(trimmedCommon) ||
+                JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmedCommon))
+            {
+                error = "Unsafe commondir pointer in linked git worktree.";
+                return false;
+            }
+            string commonDirPath = Path.IsPathRooted(trimmedCommon)
+                ? Path.GetFullPath(trimmedCommon)
+                : Path.GetFullPath(Path.Combine(gitDirPath, trimmedCommon));
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(commonDirPath))
+            {
+                error = "Resolved git commondir contains a symbolic link or junction.";
+                return false;
+            }
+            if (!TryValidateSingleGitConfigFile(Path.Combine(commonDirPath, "config"), out error))
+            {
+                return false;
+            }
+            if (!TryValidateSingleGitConfigFile(Path.Combine(commonDirPath, "config.worktree"), out error))
+            {
+                return false;
+            }
+            if (validateSubmodules && !TryValidateSubmoduleGitConfigs(commonDirPath, out error))
+            {
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// SEC-02: Bounded recursive inspection of .git/modules/**/config (and config.worktree),
+        /// rejecting reparse points and any dangerous executable/include directives using the
+        /// exact same validator as root .git/config.
+        /// </summary>
+        private static bool TryValidateSubmoduleGitConfigs(string gitDirPath, out string error)
+        {
+            error = string.Empty;
+            string modulesDir = Path.Combine(gitDirPath, "modules");
+            if (!Directory.Exists(modulesDir))
+            {
+                if (File.Exists(modulesDir) && JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(modulesDir))
+                {
+                    error = "Repository .git/modules cannot be a symbolic link or junction.";
+                    return false;
+                }
+                return true;
+            }
+
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(modulesDir))
+            {
+                error = "Repository .git/modules cannot be a symbolic link or junction.";
+                return false;
+            }
+
+            var stack = new Stack<(DirectoryInfo Dir, int Depth)>();
+            stack.Push((new DirectoryInfo(modulesDir), 0));
+            int dirsScanned = 0;
+            int configsValidated = 0;
+
+            while (stack.Count > 0)
+            {
+                (DirectoryInfo currentDir, int depth) = stack.Pop();
+                if ((currentDir.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    error = $"Submodule git directory '{currentDir.Name}' cannot be a symbolic link or junction.";
+                    return false;
+                }
+
+                dirsScanned++;
+                if (dirsScanned > MaxSubmoduleDirsScanned)
+                {
+                    error = $"Repository .git/modules exceeded safe directory scan limit ({MaxSubmoduleDirsScanned}).";
+                    return false;
+                }
+
+                string cfgPath = Path.Combine(currentDir.FullName, "config");
+                string wtCfgPath = Path.Combine(currentDir.FullName, "config.worktree");
+                string headPath = Path.Combine(currentDir.FullName, "HEAD");
+                string commonDirPath = Path.Combine(currentDir.FullName, "commondir");
+
+                if (Directory.Exists(cfgPath) || Directory.Exists(wtCfgPath))
+                {
+                    error = $"Unexpected directory named 'config' inside submodule gitdir '{currentDir.Name}'.";
+                    return false;
+                }
+
+                bool hasConfig = File.Exists(cfgPath);
+                bool hasWtConfig = File.Exists(wtCfgPath);
+                bool isModulesContainer = depth == 0 || string.Equals(currentDir.Name, "modules", StringComparison.OrdinalIgnoreCase);
+                bool isGitDir = !isModulesContainer && (hasConfig || File.Exists(headPath));
+
+                if (hasConfig)
+                {
+                    configsValidated++;
+                    if (configsValidated > MaxSubmoduleConfigsValidated)
+                    {
+                        error = $"Repository .git/modules exceeded safe config limit ({MaxSubmoduleConfigsValidated}).";
+                        return false;
+                    }
+                    if (!TryValidateSingleGitConfigFile(cfgPath, out error))
+                    {
+                        return false;
+                    }
+                }
+
+                if (hasWtConfig)
+                {
+                    configsValidated++;
+                    if (configsValidated > MaxSubmoduleConfigsValidated)
+                    {
+                        error = $"Repository .git/modules exceeded safe config limit ({MaxSubmoduleConfigsValidated}).";
+                        return false;
+                    }
+                    if (!TryValidateSingleGitConfigFile(wtCfgPath, out error))
+                    {
+                        return false;
+                    }
+                }
+
+                if (File.Exists(commonDirPath))
+                {
+                    if (!TryValidateLinkedCommonDirConfigs(currentDir.FullName, commonDirPath, validateSubmodules: false, out error))
+                    {
+                        return false;
+                    }
+                }
+
+                foreach (DirectoryInfo child in currentDir.EnumerateDirectories())
+                {
+                    if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        error = $"Submodule git directory '{child.Name}' cannot be a symbolic link or junction.";
+                        return false;
+                    }
+                    if (isGitDir && GitInternalSubdirsToSkip.Contains(child.Name) && !LooksLikeNestedSubmoduleOrGitDir(child.FullName))
+                    {
+                        continue;
+                    }
+                    if (depth + 1 > MaxSubmoduleScanDepth)
+                    {
+                        error = $"Repository .git/modules nesting exceeded safe depth limit ({MaxSubmoduleScanDepth}).";
+                        return false;
+                    }
+                    stack.Push((child, depth + 1));
+                }
+            }
+
+            return true;
+        }
+
+        private static bool LooksLikeNestedSubmoduleOrGitDir(string dirPath)
+        {
+            return File.Exists(Path.Combine(dirPath, "config")) ||
+                   File.Exists(Path.Combine(dirPath, "config.worktree")) ||
+                   File.Exists(Path.Combine(dirPath, "HEAD")) ||
+                   Directory.Exists(Path.Combine(dirPath, "modules"));
         }
 
         private static bool TryReadSmallGitPointerFile(string path, int maxBytes, out string text, out string error)
@@ -1074,8 +1247,8 @@ namespace JoyfulPascal.Desktop.AI
             if (!string.IsNullOrEmpty(gitExe) || runnerOverride != null)
             {
                 string execPath = !string.IsNullOrEmpty(gitExe) ? gitExe : "git";
-                string[] statusArgs = BuildSafeGitArgs("status", "--short");
-                string[] diffArgs = BuildSafeGitArgs("diff", "--no-ext-diff", "--no-textconv", "--stat");
+                string[] statusArgs = BuildSafeGitArgs("status", "--short", "--ignore-submodules=all");
+                string[] diffArgs = BuildSafeGitArgs("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--stat");
                 (stOk, statusOut, statusErr) = runner(canonicalDir, execPath, statusArgs, ProcessTimeoutMs);
                 (dfOk, diffOut, _) = runner(canonicalDir, execPath, diffArgs, ProcessTimeoutMs);
             }
@@ -1150,7 +1323,7 @@ namespace JoyfulPascal.Desktop.AI
             if (!string.IsNullOrEmpty(gitExe) || runnerOverride != null)
             {
                 string execPath = !string.IsNullOrEmpty(gitExe) ? gitExe : "git";
-                string[] statusArgs = BuildSafeGitArgs("status", "--short");
+                string[] statusArgs = BuildSafeGitArgs("status", "--short", "--ignore-submodules=all");
                 (bool stOk, string statusOut, _) = runner(canonicalDir, execPath, statusArgs, ProcessTimeoutMs);
                 if (stOk && !string.IsNullOrWhiteSpace(statusOut))
                 {

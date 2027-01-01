@@ -10,12 +10,18 @@ import com.joyfulpascal.companion.ui.components.VrmViewportController
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 
+private class OwnedDefaultRepositoryFactory(
+  private val app: Application
+) : () -> DataRepository {
+  override fun invoke(): DataRepository = DataRepository(app.applicationContext)
+}
+
 /**
  * Dependency-injectable [ViewModelProvider.Factory] for [MainScreenViewModel].
  */
 class MainScreenViewModelFactory(
   private val application: Application,
-  private val repositoryFactory: () -> DataRepository = { DataRepository(application.applicationContext) },
+  private val repositoryFactory: () -> DataRepository = OwnedDefaultRepositoryFactory(application),
   private val engineFactory: () -> GeminiNanoEngine = { GeminiNanoEngine() },
   private val syncClientFactory: () -> LanSyncClient = { LanSyncClient() },
   private val viewportControllerFactory: () -> VrmViewportController = { VrmViewportController() },
@@ -31,7 +37,8 @@ class MainScreenViewModelFactory(
         geminiNanoEngine = engineFactory(),
         lanSyncClient = syncClientFactory(),
         viewportController = viewportControllerFactory(),
-        ioDispatcher = ioDispatcher
+        ioDispatcher = ioDispatcher,
+        closeRepositoryOnCleared = repositoryFactory is OwnedDefaultRepositoryFactory
       ) as T
     }
     throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

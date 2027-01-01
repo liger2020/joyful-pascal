@@ -528,7 +528,7 @@ namespace JoyfulPascal.Desktop.UI
             try
             {
                 string json = CompanionBackupSerializer.ExportJson(_ctx.Storage.ExportBackupBundle(), prettyPrint: true);
-                File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                AtomicFileHelper.WriteAllBytesAtomic(path, AtomicFileHelper.Utf8NoBom.GetBytes(json));
                 _ctx.SetSettingsFeedback("Exported encrypted settings to JSON backup.", isError: false);
             }
             catch (Exception ex)

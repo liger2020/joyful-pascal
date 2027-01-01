@@ -34,6 +34,14 @@ namespace JoyfulPascal.Desktop.AI
     {
         public const long MinFbxBytes = 32L;
         public const long MaxFbxBytes = 100L * 1024L * 1024L;
+        public const long MaxMocapConfigBytes = 64L * 1024L;
+
+        private static readonly HashSet<string> AllowedPythonExecutableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "python.exe",
+            "python3.exe",
+            "py.exe"
+        };
 
         private static readonly byte[] BinaryFbxMagic = Encoding.ASCII.GetBytes("Kaydara FBX Binary  \0");
 
@@ -78,6 +86,12 @@ namespace JoyfulPascal.Desktop.AI
             if (!File.Exists(canonical))
             {
                 error = "FBX file does not exist.";
+                return false;
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(canonical) || PathSecurityHelper.HasReparsePointInPath(canonical))
+            {
+                error = "FBX file path cannot be a UNC path, symbolic link, or junction.";
                 return false;
             }
 
@@ -143,56 +157,89 @@ namespace JoyfulPascal.Desktop.AI
 
         public static string FindFbxToVrmaScriptPath()
         {
-            foreach (string root in EnumerateSearchRoots())
-            {
-                DirectoryInfo dir = new DirectoryInfo(root);
-                for (int depth = 0; depth < 6 && dir != null; depth++)
-                {
-                    string candidate = Path.Combine(dir.FullName, "tools", "mocap", "fbx_to_vrma.py");
-                    if (File.Exists(candidate))
-                    {
-                        return Path.GetFullPath(candidate);
-                    }
-                    dir = dir.Parent;
-                }
-            }
+            return FindTrustedToolScriptPath(trustedRootsOverride: null, "tools", "mocap", "fbx_to_vrma.py");
+        }
 
-            return null;
+        public static string FindFbxToVrmaScriptPath(IEnumerable<string> trustedRootsOverride)
+        {
+            return FindTrustedToolScriptPath(trustedRootsOverride, "tools", "mocap", "fbx_to_vrma.py");
+        }
+
+        /// <summary>
+        /// SEC-01: Resolves a Python tool script strictly within anchored trusted roots
+        /// (never Environment.CurrentDirectory or arbitrary ancestor walks) with strict
+        /// root containment and reparse-point rejection.
+        /// </summary>
+        public static string FindTrustedToolScriptPath(IEnumerable<string> trustedRootsOverride, params string[] relativeSegments)
+        {
+            if (relativeSegments == null || relativeSegments.Length == 0) return null;
+            string leaf = relativeSegments[relativeSegments.Length - 1];
+            if (string.IsNullOrWhiteSpace(leaf) || !leaf.EndsWith(".py", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            return FindTrustedRelativeFile(trustedRootsOverride, relativeSegments);
+        }
+
+        /// <summary>
+        /// SEC-01: Validates a configured Blender executable path (rooted .exe, exact basename
+        /// 'blender.exe', non-UNC, no control chars/quotes/traversal, existing, zero reparse points).
+        /// </summary>
+        public static bool TryValidateBlenderExecutablePath(string rawPath, out string canonicalPath)
+        {
+            return TryValidateAllowlistedExecutablePath(rawPath, isBlender: true, out canonicalPath);
+        }
+
+        /// <summary>
+        /// SEC-01: Validates a configured Python executable path (rooted .exe, allowlisted basename
+        /// 'python.exe'/'python3.exe'/'py.exe', non-UNC, no control chars/quotes/traversal, existing, zero reparse points).
+        /// </summary>
+        public static bool TryValidatePythonExecutablePath(string rawPath, out string canonicalPath)
+        {
+            return TryValidateAllowlistedExecutablePath(rawPath, isBlender: false, out canonicalPath);
+        }
+
+        public static string FindConfiguredBlenderExecutable(IEnumerable<string> trustedRootsOverride = null)
+        {
+            string cfgPath = FindTrustedRelativeFile(trustedRootsOverride, "tools", "mocap", "mocap_config.json");
+            if (string.IsNullOrEmpty(cfgPath)) return null;
+            string configured = TryReadConfigValue(cfgPath, "blender_exe", "blenderExe", "blender_path");
+            return TryValidateBlenderExecutablePath(configured, out string validCfgExe) ? validCfgExe : null;
+        }
+
+        public static string FindConfiguredPythonExecutable(IEnumerable<string> trustedRootsOverride = null)
+        {
+            string cfgPath = FindTrustedRelativeFile(trustedRootsOverride, "tools", "mocap", "mocap_config.json");
+            if (string.IsNullOrEmpty(cfgPath)) return null;
+            string configured = TryReadConfigValue(cfgPath, "python_exe", "pythonExe", "mocap_python");
+            return TryValidatePythonExecutablePath(configured, out string validCfgExe) ? validCfgExe : null;
         }
 
         public static string FindBlenderExecutable(string overridePath = null)
         {
-            if (!string.IsNullOrWhiteSpace(overridePath) &&
-                !HasControlCharsOrQuotes(overridePath) &&
-                File.Exists(overridePath))
+            return FindBlenderExecutable(overridePath, trustedRootsOverride: null);
+        }
+
+        public static string FindBlenderExecutable(string overridePath, IEnumerable<string> trustedRootsOverride)
+        {
+            if (!string.IsNullOrWhiteSpace(overridePath))
             {
-                return Path.GetFullPath(overridePath);
+                // Fail closed when caller supplies an explicit override that fails executable validation.
+                return TryValidateBlenderExecutablePath(overridePath, out string validOverride)
+                    ? validOverride
+                    : null;
             }
 
             string envPath = Environment.GetEnvironmentVariable("JP_BLENDER_EXE");
-            if (!string.IsNullOrWhiteSpace(envPath) &&
-                !HasControlCharsOrQuotes(envPath) &&
-                File.Exists(envPath))
+            if (TryValidateBlenderExecutablePath(envPath, out string validEnv))
             {
-                return Path.GetFullPath(envPath);
+                return validEnv;
             }
 
-            foreach (string root in EnumerateSearchRoots())
+            string configured = FindConfiguredBlenderExecutable(trustedRootsOverride);
+            if (!string.IsNullOrEmpty(configured))
             {
-                DirectoryInfo dir = new DirectoryInfo(root);
-                for (int depth = 0; depth < 6 && dir != null; depth++)
-                {
-                    string cfgPath = Path.Combine(dir.FullName, "tools", "mocap", "mocap_config.json");
-                    if (File.Exists(cfgPath))
-                    {
-                        string configured = TryReadBlenderPathFromConfig(cfgPath);
-                        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
-                        {
-                            return Path.GetFullPath(configured);
-                        }
-                    }
-                    dir = dir.Parent;
-                }
+                return configured;
             }
 
             string[] wellKnownPaths =
@@ -204,9 +251,9 @@ namespace JoyfulPascal.Desktop.AI
             };
             for (int i = 0; i < wellKnownPaths.Length; i++)
             {
-                if (File.Exists(wellKnownPaths[i]))
+                if (TryValidateBlenderExecutablePath(wellKnownPaths[i], out string validKnown))
                 {
-                    return wellKnownPaths[i];
+                    return validKnown;
                 }
             }
 
@@ -215,33 +262,33 @@ namespace JoyfulPascal.Desktop.AI
 
         public static string FindDefaultVrmPath()
         {
-            string streamingVrm = Path.Combine(Application.streamingAssetsPath ?? string.Empty, "shiba_miyuki.vrm");
-            if (!string.IsNullOrWhiteSpace(streamingVrm) && File.Exists(streamingVrm))
+            string streamingDir = Application.streamingAssetsPath;
+            if (!string.IsNullOrWhiteSpace(streamingDir) &&
+                TryResolveContainedTrustedFile(streamingDir, out string streamingVrm, "shiba_miyuki.vrm"))
             {
-                return Path.GetFullPath(streamingVrm);
+                return streamingVrm;
             }
 
-            foreach (string root in EnumerateSearchRoots())
+            List<string> roots = GetTrustedToolRoots(trustedRootsOverride: null);
+            string[][] relativeCandidates =
             {
-                DirectoryInfo dir = new DirectoryInfo(root);
-                for (int depth = 0; depth < 6 && dir != null; depth++)
+                new[] { "Models", "shiba_miyuki.vrm" },
+                new[] { "Assets", "Models", "shiba_miyuki.vrm" },
+                new[] { "unity-miyuki-desktop", "Assets", "Models", "shiba_miyuki.vrm" },
+                new[] { "shiba_miyuki.vrm" }
+#if UNITY_EDITOR
+                , new[] { "android-companion-app", "app", "src", "main", "assets", "models", "shiba_miyuki.vrm" }
+#endif
+            };
+
+            for (int r = 0; r < roots.Count; r++)
+            {
+                for (int c = 0; c < relativeCandidates.Length; c++)
                 {
-                    string desktopVrm = Path.Combine(dir.FullName, "unity-miyuki-desktop", "Assets", "Models", "shiba_miyuki.vrm");
-                    if (File.Exists(desktopVrm))
+                    if (TryResolveContainedTrustedFile(roots[r], out string resolved, relativeCandidates[c]))
                     {
-                        return Path.GetFullPath(desktopVrm);
+                        return resolved;
                     }
-                    string rootVrm = Path.Combine(dir.FullName, "shiba_miyuki.vrm");
-                    if (File.Exists(rootVrm))
-                    {
-                        return Path.GetFullPath(rootVrm);
-                    }
-                    string androidVrm = Path.Combine(dir.FullName, "android-companion-app", "app", "src", "main", "assets", "models", "shiba_miyuki.vrm");
-                    if (File.Exists(androidVrm))
-                    {
-                        return Path.GetFullPath(androidVrm);
-                    }
-                    dir = dir.Parent;
                 }
             }
 
@@ -311,7 +358,10 @@ namespace JoyfulPascal.Desktop.AI
             }
 
             string vrmPath = !string.IsNullOrWhiteSpace(vrmPathOverride) ? Path.GetFullPath(vrmPathOverride) : FindDefaultVrmPath();
-            if (string.IsNullOrEmpty(vrmPath) || !File.Exists(vrmPath))
+            if (string.IsNullOrEmpty(vrmPath) ||
+                !File.Exists(vrmPath) ||
+                PathSecurityHelper.IsUncOrDevicePath(vrmPath) ||
+                PathSecurityHelper.HasReparsePointInPath(vrmPath))
             {
                 return new MixamoFbxImportResult(false, string.Empty, "Could not locate shiba_miyuki.vrm for Mixamo retargeting.");
             }
@@ -413,17 +463,26 @@ namespace JoyfulPascal.Desktop.AI
             }
         }
 
-        private static string TryReadBlenderPathFromConfig(string cfgPath)
+        private static string TryReadConfigValue(string cfgPath, params string[] keys)
         {
+            if (string.IsNullOrWhiteSpace(cfgPath) || keys == null || keys.Length == 0) return null;
             try
             {
-                string json = File.ReadAllText(cfgPath);
+                if (PathSecurityHelper.IsUncOrDevicePath(cfgPath) || PathSecurityHelper.HasReparsePointInPath(cfgPath))
+                {
+                    return null;
+                }
+                var fi = new FileInfo(cfgPath);
+                if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxMocapConfigBytes)
+                {
+                    return null;
+                }
+                string json = File.ReadAllText(cfgPath, Encoding.UTF8);
                 if (!MiniJson.TryDeserialize(json, out object parsed, out _) || !(parsed is IDictionary dict))
                 {
                     return null;
                 }
 
-                string[] keys = { "blender_exe", "blenderExe", "blender_path" };
                 for (int i = 0; i < keys.Length; i++)
                 {
                     if (dict.Contains(keys[i]) && dict[keys[i]] != null)
@@ -438,29 +497,186 @@ namespace JoyfulPascal.Desktop.AI
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException)
             {
-                UnityEngine.Debug.LogWarning($"[MixamoFbxImportService] Could not read Blender config '{cfgPath}': {ex.Message}");
+                UnityEngine.Debug.LogWarning($"[MixamoFbxImportService] Could not read mocap config '{cfgPath}': {ex.Message}");
             }
             return null;
         }
 
-        private static List<string> EnumerateSearchRoots()
+        private static bool TryValidateAllowlistedExecutablePath(string rawPath, bool isBlender, out string canonicalPath)
         {
-            var results = new List<string>(3);
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string[] candidates =
+            canonicalPath = null;
+            if (string.IsNullOrWhiteSpace(rawPath)) return false;
+            string trimmed = rawPath.Trim();
+            if (HasControlCharsOrQuotes(trimmed) ||
+                ContainsPathTraversal(trimmed) ||
+                trimmed.IndexOf(';') >= 0 ||
+                trimmed.IndexOf('|') >= 0 ||
+                PathSecurityHelper.IsUncOrDevicePath(trimmed) ||
+                !Path.IsPathFullyQualified(trimmed) ||
+                HasAdsColonOrTrailingDotSegment(trimmed))
             {
-                Environment.CurrentDirectory,
-                AppContext.BaseDirectory,
-                Application.dataPath
-            };
+                return false;
+            }
 
-            for (int i = 0; i < candidates.Length; i++)
+            string full;
+            try
             {
-                string c = candidates[i];
-                if (string.IsNullOrWhiteSpace(c)) continue;
+                full = Path.GetFullPath(trimmed);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException)
+            {
+                return false;
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(full)) return false;
+            string ext = Path.GetExtension(full);
+            if (!string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            string fileName = Path.GetFileName(full);
+            if (isBlender)
+            {
+                if (!string.Equals(fileName, "blender.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                if (!AllowedPythonExecutableNames.Contains(fileName))
+                {
+                    return false;
+                }
+            }
+
+            if (!File.Exists(full) || PathSecurityHelper.HasReparsePointInPath(full))
+            {
+                return false;
+            }
+
+            canonicalPath = full;
+            return true;
+        }
+
+        private static bool HasAdsColonOrTrailingDotSegment(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return true;
+            for (int i = 0; i < path.Length; i++)
+            {
+                if (path[i] == ':')
+                {
+                    // Allow only a Windows drive-letter colon at index 1 (e.g., C:\...)
+                    if (i != 1 || !char.IsLetter(path[0]))
+                    {
+                        return true;
+                    }
+                }
+            }
+            if (path.EndsWith(".", StringComparison.Ordinal)) return true;
+            string[] segments = path.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segments.Length; i++)
+            {
+                string seg = segments[i];
+                if (seg.EndsWith(".", StringComparison.Ordinal) || seg.EndsWith(" ", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string FindTrustedRelativeFile(IEnumerable<string> trustedRootsOverride, params string[] relativeSegments)
+        {
+            List<string> roots = GetTrustedToolRoots(trustedRootsOverride);
+            for (int i = 0; i < roots.Count; i++)
+            {
+                if (TryResolveContainedTrustedFile(roots[i], out string resolved, relativeSegments))
+                {
+                    return resolved;
+                }
+            }
+            return null;
+        }
+
+        private static bool TryResolveContainedTrustedFile(string trustedRoot, out string canonicalPath, params string[] relativeSegments)
+        {
+            canonicalPath = null;
+            if (string.IsNullOrWhiteSpace(trustedRoot) || relativeSegments == null || relativeSegments.Length == 0)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < relativeSegments.Length; i++)
+            {
+                string seg = relativeSegments[i];
+                if (string.IsNullOrWhiteSpace(seg) ||
+                    HasControlCharsOrQuotes(seg) ||
+                    seg.IndexOf('/') >= 0 ||
+                    seg.IndexOf('\\') >= 0 ||
+                    seg.IndexOf(':') >= 0 ||
+                    string.Equals(seg, ".", StringComparison.Ordinal) ||
+                    string.Equals(seg, "..", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            string rootFull;
+            string candidate;
+            try
+            {
+                rootFull = Path.GetFullPath(trustedRoot.Trim());
+                string combined = rootFull;
+                for (int i = 0; i < relativeSegments.Length; i++)
+                {
+                    combined = Path.Combine(combined, relativeSegments[i]);
+                }
+                candidate = Path.GetFullPath(combined);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException)
+            {
+                return false;
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(rootFull) ||
+                PathSecurityHelper.IsUncOrDevicePath(candidate) ||
+                PathSecurityHelper.HasReparsePointInPath(rootFull))
+            {
+                return false;
+            }
+
+            string rootPrefix = rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (!File.Exists(candidate) || PathSecurityHelper.HasReparsePointInPath(candidate))
+            {
+                return false;
+            }
+
+            canonicalPath = candidate;
+            return true;
+        }
+
+        internal static List<string> GetTrustedToolRoots(IEnumerable<string> trustedRootsOverride)
+        {
+            var results = new List<string>(4);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void TryAddRoot(string c)
+            {
+                if (string.IsNullOrWhiteSpace(c)) return;
                 try
                 {
-                    string full = Path.GetFullPath(c);
+                    string full = Path.GetFullPath(c.Trim());
+                    if (PathSecurityHelper.IsUncOrDevicePath(full)) return;
+                    if (!Directory.Exists(full)) return;
+                    if (PathSecurityHelper.HasReparsePointInPath(full)) return;
                     if (seen.Add(full))
                     {
                         results.Add(full);
@@ -468,8 +684,29 @@ namespace JoyfulPascal.Desktop.AI
                 }
                 catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException)
                 {
-                    UnityEngine.Debug.LogWarning($"[MixamoFbxImportService] Skipping invalid search root '{c}': {ex.Message}");
+                    UnityEngine.Debug.LogWarning($"[MixamoFbxImportService] Skipping invalid trusted root '{c}': {ex.Message}");
                 }
+            }
+
+            if (trustedRootsOverride != null)
+            {
+                foreach (string r in trustedRootsOverride)
+                {
+                    TryAddRoot(r);
+                }
+                return results;
+            }
+
+            // SEC-01: Strictly anchor discovery to install/data roots; NEVER include Environment.CurrentDirectory
+            // or walk arbitrary ancestor directories in standalone players.
+            TryAddRoot(AppContext.BaseDirectory);
+            if (!string.IsNullOrWhiteSpace(Application.dataPath))
+            {
+                TryAddRoot(Application.dataPath);
+                TryAddRoot(Path.Combine(Application.dataPath, ".."));
+#if UNITY_EDITOR
+                TryAddRoot(Path.Combine(Application.dataPath, "..", ".."));
+#endif
             }
             return results;
         }

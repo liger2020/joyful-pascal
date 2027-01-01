@@ -62,77 +62,86 @@ class LanMeshSyncWorker(
         }
       }
     }
-  }
 
-  override suspend fun doWork(): Result {
-    val appCtx = applicationContext
-    val repo = DataRepository(appCtx)
-    val peerStore = repo.loadPairedLanPeers()
-    val activePeers = peerStore.peers.filter { !it.revoked && it.lastKnownHost.isNotEmpty() && it.lastKnownPort in 1..65535 }
-    if (!peerStore.autoMeshEnabled || activePeers.isEmpty()) {
-      return Result.success()
-    }
+    internal suspend fun executeSyncWork(
+      appCtx: Context,
+      repoFactory: (Context) -> DataRepository = { DataRepository(it) },
+      clientFactory: () -> LanMeshSyncClient = { LanMeshSyncClient() }
+    ): Result {
+      val repo = repoFactory(appCtx)
+      return try {
+        val peerStore = repo.loadPairedLanPeers()
+        val activePeers = peerStore.peers.filter { !it.revoked && it.lastKnownHost.isNotEmpty() && it.lastKnownPort in 1..65535 }
+        if (!peerStore.autoMeshEnabled || activePeers.isEmpty()) {
+          return Result.success()
+        }
 
-    val client = LanMeshSyncClient()
-    var anySuccess = false
-    val syncedPeerWatermarks = mutableMapOf<String, Long>()
-    for (peer in activePeers) {
-      val localBundle = repo.exportSyncBundle()
-      val res = client.syncCrdtDeltaWithPeer(peer, localBundle)
-      if (res.isSuccess) {
-        val synced = res.getOrThrow()
-        repo.applyMergedSyncBundleWithLocalCatchup(synced.mergedBundle, localBundle)
-        runCatching {
-          val wbJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-          val localWb = repo.loadLanternGuardrailsState()
-          val mergedWbRaw = client.syncWellbeingStateWithPeer(peer, wbJson.encodeToString(localWb)).getOrNull()
-          if (!mergedWbRaw.isNullOrBlank() &&
-            mergedWbRaw.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_WELLBEING_STATE_JSON_BYTES
-          ) {
-            val remoteWb = wbJson.decodeFromString<LanternGuardrailsState>(mergedWbRaw)
-            repo.mergeAndSaveLanternGuardrailsState(remoteWb)
-          }
-          val localFlow = repo.loadFlowShieldSnapshot()
-          val mergedFlowRaw = client.syncFlowShieldWithPeer(peer, wbJson.encodeToString(localFlow)).getOrNull()
-          if (!mergedFlowRaw.isNullOrBlank() &&
-            mergedFlowRaw.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_FLOW_SHIELD_JSON_BYTES
-          ) {
-            val remoteFlow = wbJson.decodeFromString<FlowShieldWidgetSnapshot>(mergedFlowRaw).sanitized()
-            repo.mergeAndSaveFlowShieldSnapshot(remoteFlow)
+        val client = clientFactory()
+        var anySuccess = false
+        val syncedPeerWatermarks = mutableMapOf<String, Long>()
+        for (peer in activePeers) {
+          val localBundle = repo.exportSyncBundle()
+          val res = client.syncCrdtDeltaWithPeer(peer, localBundle)
+          if (res.isSuccess) {
+            val synced = res.getOrThrow()
+            repo.applyMergedSyncBundleWithLocalCatchup(synced.mergedBundle, localBundle)
+            runCatching {
+              val wbJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+              val localWb = repo.loadLanternGuardrailsState()
+              val mergedWbRaw = client.syncWellbeingStateWithPeer(peer, wbJson.encodeToString(localWb)).getOrNull()
+              if (!mergedWbRaw.isNullOrBlank() &&
+                mergedWbRaw.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_WELLBEING_STATE_JSON_BYTES
+              ) {
+                val remoteWb = wbJson.decodeFromString<LanternGuardrailsState>(mergedWbRaw)
+                repo.mergeAndSaveLanternGuardrailsState(remoteWb)
+              }
+              val localFlow = repo.loadFlowShieldSnapshot()
+              val mergedFlowRaw = client.syncFlowShieldWithPeer(peer, wbJson.encodeToString(localFlow)).getOrNull()
+              if (!mergedFlowRaw.isNullOrBlank() &&
+                mergedFlowRaw.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_FLOW_SHIELD_JSON_BYTES
+              ) {
+                val remoteFlow = wbJson.decodeFromString<FlowShieldWidgetSnapshot>(mergedFlowRaw).sanitized()
+                repo.mergeAndSaveFlowShieldSnapshot(remoteFlow)
+              }
+            }
+            syncedPeerWatermarks[peer.peerId] = synced.mergedBundle.crdtSyncMeta?.hlcUtcMs ?: System.currentTimeMillis()
+            anySuccess = true
           }
         }
-        syncedPeerWatermarks[peer.peerId] = synced.mergedBundle.crdtSyncMeta?.hlcUtcMs ?: System.currentTimeMillis()
-        anySuccess = true
-      }
-    }
-    if (syncedPeerWatermarks.isNotEmpty()) {
-      runCatching {
-        val latest = repo.loadPairedLanPeers()
-        val nowMs = System.currentTimeMillis()
-        val updatedPeers = latest.peers.map { p ->
-          val wm = syncedPeerWatermarks[p.peerId]
-          if (wm != null && !p.revoked) {
-            p.copy(lastSyncedAtUtcMs = nowMs, lastSyncWatermarkUtcMs = maxOf(p.lastSyncWatermarkUtcMs, wm))
-          } else p
+        if (syncedPeerWatermarks.isNotEmpty()) {
+          runCatching {
+            val latest = repo.loadPairedLanPeers()
+            val nowMs = System.currentTimeMillis()
+            val updatedPeers = latest.peers.map { p ->
+              val wm = syncedPeerWatermarks[p.peerId]
+              if (wm != null && !p.revoked) {
+                p.copy(lastSyncedAtUtcMs = nowMs, lastSyncWatermarkUtcMs = maxOf(p.lastSyncWatermarkUtcMs, wm))
+              } else p
+            }
+            repo.savePairedLanPeers(latest.copy(peers = updatedPeers))
+          }
         }
-        repo.savePairedLanPeers(latest.copy(peers = updatedPeers))
+
+        val flowSnap = runCatching { repo.loadFlowShieldSnapshot().sanitized() }.getOrNull()
+        val summary = WidgetSummaryCache.loadSummary(appCtx)
+        WidgetSummaryCache.saveSummary(
+          appCtx,
+          summary.copy(
+            lanMeshStatus = if (anySuccess) "Mesh Synced" else "LAN Idle",
+            pairedPeerCount = activePeers.size,
+            flowShieldActive = flowSnap?.isShieldActive ?: summary.flowShieldActive,
+            flowShieldMinutes = flowSnap?.protectedStreakMinutes ?: summary.flowShieldMinutes,
+            flowShieldLabel = flowSnap?.shieldReasonLabel ?: summary.flowShieldLabel,
+            updatedAtUtcMs = System.currentTimeMillis()
+          )
+        )
+        WidgetSummaryCache.requestWidgetRefresh(appCtx)
+        if (anySuccess) Result.success() else Result.retry()
+      } finally {
+        runCatching { repo.close() }
       }
     }
-
-    val flowSnap = runCatching { repo.loadFlowShieldSnapshot().sanitized() }.getOrNull()
-    val summary = WidgetSummaryCache.loadSummary(appCtx)
-    WidgetSummaryCache.saveSummary(
-      appCtx,
-      summary.copy(
-        lanMeshStatus = if (anySuccess) "Mesh Synced" else "LAN Idle",
-        pairedPeerCount = activePeers.size,
-        flowShieldActive = flowSnap?.isShieldActive ?: summary.flowShieldActive,
-        flowShieldMinutes = flowSnap?.protectedStreakMinutes ?: summary.flowShieldMinutes,
-        flowShieldLabel = flowSnap?.shieldReasonLabel ?: summary.flowShieldLabel,
-        updatedAtUtcMs = System.currentTimeMillis()
-      )
-    )
-    WidgetSummaryCache.requestWidgetRefresh(appCtx)
-    return if (anySuccess) Result.success() else Result.retry()
   }
+
+  override suspend fun doWork(): Result = executeSyncWork(applicationContext)
 }

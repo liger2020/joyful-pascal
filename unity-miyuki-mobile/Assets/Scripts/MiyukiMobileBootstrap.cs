@@ -24,6 +24,8 @@ namespace JoyfulPascal.Mobile
     public sealed class MiyukiMobileBootstrap : MonoBehaviour
     {
         private const string BundledVrmRelativePath = "models/shiba_miyuki.vrm";
+        public const int MaxVrmFileBytes = 100 * 1024 * 1024;
+        private static string _cachedAndroidFilesDir;
 
         [Header("Scene Rig References (auto-created if null)")]
         [SerializeField] private Camera mainCamera;
@@ -116,6 +118,7 @@ namespace JoyfulPascal.Mobile
         {
             CameraAndCinema?.ClearDeskWindow3D();
             CameraAndCinema?.ClearCinemaCamera();
+            CameraAndCinema?.Dispose();
             CancelModelLoad();
             LivePoseAndVrma?.CancelVrmaLoad();
             LivePoseAndVrma?.DisposeActiveVrma();
@@ -179,19 +182,23 @@ namespace JoyfulPascal.Mobile
 
         // ---- VRM Loader & Skeleton Lifecycle ----
 
-        private CancellationToken BeginNewModelLoadToken()
+        private CancellationTokenSource BeginNewModelLoadCts()
         {
             CancelModelLoad();
-            _loadCts = new CancellationTokenSource();
-            return _loadCts.Token;
+            var cts = new CancellationTokenSource();
+            _loadCts = cts;
+            return cts;
         }
 
         private void CancelModelLoad()
         {
-            if (_loadCts == null) return;
-            try { _loadCts.Cancel(); } catch (ObjectDisposedException) { }
-            _loadCts.Dispose();
+            // BP-16: Only cancel & detach here; the owning async method disposes its CTS in finally
+            // so Vrm10.LoadBytesAsync never observes a disposed CTS while still reading its token.
+            CancellationTokenSource active = _loadCts;
             _loadCts = null;
+            if (active == null) return;
+            try { active.Cancel(); }
+            catch (ObjectDisposedException) { /* Already completed and disposed by owner */ }
         }
 
         public Task LoadBundledMiyukiAsync() => LoadBundledRelativeAsync(
@@ -224,9 +231,24 @@ namespace JoyfulPascal.Mobile
                 return;
             }
 
-            CancellationToken localCt = BeginNewModelLoadToken();
+            CancellationTokenSource localCts = BeginNewModelLoadCts();
+            CancellationToken localCt = localCts.Token;
             try
             {
+                // SEC-05: Check file existence, reparse-point safety, and <= 100 MiB size cap BEFORE File.ReadAllBytes.
+                var info = new FileInfo(validated);
+                if (!info.Exists || PathSecurityHelper.HasReparsePointInPath(validated))
+                {
+                    Bridge?.NotifyModelError("Rejected missing or symlinked local model file.");
+                    return;
+                }
+                if (info.Length < ModularGlbValidator.GlbHeaderBytes + ModularGlbValidator.ChunkHeaderBytes ||
+                    info.Length > MaxVrmFileBytes)
+                {
+                    Bridge?.NotifyModelError($"Rejected VRM/GLB file outside allowed size bounds (<= {MaxVrmFileBytes / (1024 * 1024)} MiB).");
+                    return;
+                }
+
                 byte[] bytes = await Task.Run(() => File.ReadAllBytes(validated), localCt);
                 if (localCt.IsCancellationRequested || this == null) return;
                 string fileName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileName(validated) : displayName.Trim();
@@ -237,11 +259,17 @@ namespace JoyfulPascal.Mobile
             {
                 if (this != null) Bridge?.NotifyModelError($"Failed to read VRM: {ex.Message}");
             }
+            finally
+            {
+                if (ReferenceEquals(_loadCts, localCts)) _loadCts = null;
+                localCts.Dispose();
+            }
         }
 
         private async Task LoadBundledRelativeAsync(string rel, string fileName, string missingError, string failurePrefix)
         {
-            CancellationToken ct = BeginNewModelLoadToken();
+            CancellationTokenSource localCts = BeginNewModelLoadCts();
+            CancellationToken ct = localCts.Token;
             try
             {
                 byte[] bytes = await ReadBundledAssetBytesAsync(rel, ct);
@@ -257,6 +285,11 @@ namespace JoyfulPascal.Mobile
             catch (Exception ex)
             {
                 if (this != null) Bridge?.NotifyModelError($"{failurePrefix}: {ex.Message}");
+            }
+            finally
+            {
+                if (ReferenceEquals(_loadCts, localCts)) _loadCts = null;
+                localCts.Dispose();
             }
         }
 
@@ -290,6 +323,15 @@ namespace JoyfulPascal.Mobile
         {
             try
             {
+                // SEC-05: Enforce GLB v2 structural, JSON nesting depth (<= 64), and external-URI validation
+                // before invoking UniVRM/UniJSON recursive parsing.
+                ModularGlbValidationResult glbCheck = ModularGlbValidator.ValidateBytes(vrmBytes, MaxVrmFileBytes, "VRM");
+                if (!glbCheck.IsValid)
+                {
+                    if (this != null) Bridge?.NotifyModelError($"Rejected invalid VRM/GLB: {glbCheck.ErrorMessage}");
+                    return;
+                }
+
                 LivePoseAndVrma.CancelVrmaLoad();
                 IMaterialDescriptorGenerator materialGenerator =
                     Vrm10MaterialDescriptorGeneratorUtility.GetValidVrm10MaterialDescriptorGenerator();
@@ -448,18 +490,97 @@ namespace JoyfulPascal.Mobile
 
         internal static string ValidateLocalFilePath(string rawPath, params string[] allowedExts)
         {
-            if (string.IsNullOrWhiteSpace(rawPath) || rawPath.Contains("..")) return null;
+            if (string.IsNullOrWhiteSpace(rawPath)) return null;
+            string trimmed = rawPath.Trim();
+            if (trimmed.Contains("..") || PathSecurityHelper.IsUncOrDevicePath(trimmed)) return null;
             try
             {
-                string full = Path.GetFullPath(rawPath.Trim());
+                string full = Path.GetFullPath(trimmed);
+                if (PathSecurityHelper.IsUncOrDevicePath(full) || PathSecurityHelper.HasReparsePointInPath(full))
+                {
+                    return null;
+                }
+                if (!IsWithinAllowedMobileAssetRoots(full))
+                {
+                    return null;
+                }
                 for (int i = 0; i < allowedExts.Length; i++)
                 {
-                    if (full.EndsWith(allowedExts[i], StringComparison.OrdinalIgnoreCase)) return File.Exists(full) ? full : null;
+                    if (full.EndsWith(allowedExts[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        return File.Exists(full) ? full : null;
+                    }
                 }
                 return null;
             }
-            catch { return null; }
+            catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException || ex is IOException)
+            {
+                return null;
+            }
         }
+
+        private static bool IsWithinAllowedMobileAssetRoots(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return false;
+
+            bool IsInside(string root)
+            {
+                if (string.IsNullOrWhiteSpace(root)) return false;
+                try
+                {
+                    string canonRoot = Path.GetFullPath(root.Trim())
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar;
+                    return fullPath.StartsWith(canonRoot, StringComparison.OrdinalIgnoreCase);
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException)
+                {
+                    return false;
+                }
+            }
+
+            if (IsInside(Application.persistentDataPath) ||
+                IsInside(Application.temporaryCachePath) ||
+                IsInside(Application.streamingAssetsPath))
+            {
+                return true;
+            }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            string androidFilesDir = ResolveAndroidInternalFilesDir();
+            if (IsInside(androidFilesDir))
+            {
+                return true;
+            }
+#else
+            if (IsInside(Path.GetTempPath()) ||
+                IsInside(Path.Combine(Application.dataPath, "..", "..")))
+            {
+                return true;
+            }
+#endif
+            return false;
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static string ResolveAndroidInternalFilesDir()
+        {
+            if (!string.IsNullOrEmpty(_cachedAndroidFilesDir)) return _cachedAndroidFilesDir;
+            try
+            {
+                using var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
+                using var filesDir = activity?.Call<AndroidJavaObject>("getFilesDir");
+                string path = filesDir?.Call<string>("getCanonicalPath");
+                if (!string.IsNullOrEmpty(path)) _cachedAndroidFilesDir = path;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Could not query Android filesDir: {ex.Message}");
+            }
+            return _cachedAndroidFilesDir;
+        }
+#endif
 
         private static int CountTriangles(GameObject root)
         {

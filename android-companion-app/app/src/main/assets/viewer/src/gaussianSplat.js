@@ -301,10 +301,10 @@ function ensureSortWorker() {
     const worker = new Worker(workerUrl);
     worker.onmessage = (e) => {
       const msg = e.data;
-      if (!msg || msg.type !== 'sorted') return;
+      if (!msg || (msg.type !== 'sorted' && msg.type !== 'stale')) return;
       sortState.workerBusy = false;
 
-      if (msg.generation === sortState.generation && msg.indices instanceof Float32Array && sortState.attrIndex) {
+      if (msg.type === 'sorted' && msg.generation === sortState.generation && msg.indices instanceof Float32Array && sortState.attrIndex) {
         // Ping-pong transferable buffer ownership for zero GC allocations
         const prevArray = sortState.sortedIndices;
         sortState.sortedIndices = msg.indices;
@@ -314,12 +314,16 @@ function ensureSortWorker() {
         sortState.attrIndex.array = sortState.sortedIndices;
         sortState.attrIndex.needsUpdate = true;
         sortState.workerCompletedSorts++;
+      } else if (msg.indices instanceof Float32Array && msg.indices.length === sortState.capacity && !sortState.spareIndices) {
+        sortState.spareIndices = msg.indices;
       }
 
       if (sortState.workerPendingPose) {
         const nextPose = sortState.workerPendingPose;
         sortState.workerPendingPose = null;
-        dispatchWorkerSort(nextPose.cx, nextPose.cy, nextPose.cz, nextPose.dx, nextPose.dy, nextPose.dz);
+        if (sortState.count > WORKER_SORT_THRESHOLD && sortState.worker === worker) {
+          dispatchWorkerSort(nextPose.cx, nextPose.cy, nextPose.cz, nextPose.dx, nextPose.dy, nextPose.dz);
+        }
       }
     };
     worker.onerror = (err) => {
@@ -569,6 +573,9 @@ export function applySplatData(data) {
   if (count > WORKER_SORT_THRESHOLD) {
     const worker = ensureSortWorker();
     if (worker) {
+      // BP-18: Clear stale busy latch when posting a fresh init generation (stale in-flight replies
+      // are also ignored safely by generation check, preventing permanent workerBusy freezes).
+      sortState.workerBusy = false;
       worker.postMessage({
         type: 'init',
         generation: sortState.generation,
@@ -738,6 +745,8 @@ export function updateGaussianSplatSort(camera, forceSync = false) {
 export function getGaussianSplatDiagnostics() {
   return {
     count: sortState.count,
+    capacity: sortState.capacity,
+    generation: sortState.generation,
     maxMobileSplats: MAX_MOBILE_SPLATS,
     texWidth: SPLAT_TEX_WIDTH,
     texHeight: sortState.splatTexHeight,
@@ -752,6 +761,7 @@ export function getGaussianSplatDiagnostics() {
     shMinFilter: sortState.shTexture ? sortState.shTexture.minFilter : null,
     shMagFilter: sortState.shTexture ? sortState.shTexture.magFilter : null,
     workerActive: Boolean(sortState.worker),
+    workerBusy: Boolean(sortState.workerBusy),
     workerCompletedSorts: sortState.workerCompletedSorts,
   };
 }
@@ -829,11 +839,49 @@ export async function loadGaussianSplatFromUrl(url) {
   }
 }
 
+function releaseSortWorkerAndPeakBuffers() {
+  if (sortState.worker) {
+    try {
+      sortState.worker.terminate();
+    } catch (_) {
+      /* ignore */
+    }
+    sortState.worker = null;
+  }
+  sortState.workerBusy = false;
+  sortState.workerPendingPose = null;
+  sortState.capacity = 0;
+  sortState.count = 0;
+  sortState.srcPos = null;
+  sortState.srcScale = null;
+  sortState.srcRot = null;
+  sortState.srcColor = null;
+  sortState.sortedIndices = null;
+  sortState.spareIndices = null;
+  sortState.depths = null;
+  sortState.buckets = null;
+  if (sortState.geometry) {
+    sortState.geometry.dispose();
+    sortState.geometry = null;
+  }
+  sortState.attrIndex = null;
+  if (sortState.splatTexture) {
+    sortState.splatTexture.dispose();
+    sortState.splatTexture = null;
+  }
+  if (sortState.shTexture) {
+    sortState.shTexture.dispose();
+    sortState.shTexture = null;
+  }
+}
+
 /**
- * Restores the procedural cozy lantern alcove fallback splat scene.
+ * Terminates the sort worker, releases peak 200K-splat typed-array/GPU buffers, and
+ * restores the lightweight procedural cozy lantern alcove fallback splat scene.
  */
 export function clearGaussianSplat() {
   viewerState.gaussianSplatLoadToken++;
+  releaseSortWorkerAndPeakBuffers();
   ensureGaussianSplatGroup();
   applySplatData(generateProceduralAlcoveSplats(600));
   if (sceneContext.camera) {

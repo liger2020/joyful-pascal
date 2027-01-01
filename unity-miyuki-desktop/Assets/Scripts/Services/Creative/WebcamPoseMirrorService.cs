@@ -27,26 +27,51 @@ namespace JoyfulPascal.Desktop.Creative
     {
         public const int MaxUdpPacketBytes = 16 * 1024;
         public const int UdpReceiveBufferBytes = 256 * 1024;
+        public const int DefaultGracefulShutdownTimeoutMs = 3000;
         public const string SessionTokenEnvVar = "MIYUKI_WEBCAM_TOKEN";
 
         private readonly object _frameGate = new object();
+        private readonly object _lifecycleGate = new object();
         private UdpClient _udp;
         private Process _process;
+        private string _stopFilePath;
         private CancellationTokenSource _cts;
         private Task _recvTask;
         private LivePoseFrame _latestFrame;
         private bool _hasNewFrame;
-        private bool _isRunning;
-        private bool _disposed;
+        private volatile bool _isRunning;
+        private volatile bool _disposed;
+        private string _lastError = string.Empty;
         private string _sessionToken = string.Empty;
         private int _boundPort;
 
         public bool IsRunning => _isRunning;
         public bool MirrorFlip { get; set; }
-        public string LastError { get; private set; } = string.Empty;
-        public string SessionToken => _sessionToken;
-        public int BoundPort => _boundPort;
+        public string LastError
+        {
+            get { lock (_lifecycleGate) return _lastError; }
+            private set { lock (_lifecycleGate) _lastError = value ?? string.Empty; }
+        }
+        public string SessionToken { get { lock (_lifecycleGate) return _sessionToken; } }
+        public int BoundPort { get { lock (_lifecycleGate) return _boundPort; } }
+        public int GracefulShutdownTimeoutMsOverride { get; set; } = DefaultGracefulShutdownTimeoutMs;
+        public bool LastStopExitedGracefully { get; private set; }
         public event Action<LivePoseFrame> OnPoseFrameReceived;
+
+        /// <summary>
+        /// BP-14: Records process stderr only when <paramref name="sourceProcess"/> is still the active
+        /// child process, preventing stale stderr from a stopping session from clobbering a new session.
+        /// </summary>
+        public bool RecordProcessStderrIfActive(Process sourceProcess, string stderrLine)
+        {
+            if (sourceProcess == null || string.IsNullOrWhiteSpace(stderrLine)) return false;
+            lock (_lifecycleGate)
+            {
+                if (!ReferenceEquals(_process, sourceProcess)) return false;
+                _lastError = stderrLine.Trim();
+                return true;
+            }
+        }
 
         /// <summary>
         /// Starts only the loopback UDP listener with an authenticated per-session token (without spawning Python),
@@ -58,17 +83,23 @@ namespace JoyfulPascal.Desktop.Creative
             if (_disposed) return false;
             try
             {
-                _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-                _udp.Client.ReceiveBufferSize = UdpReceiveBufferBytes;
-                _boundPort = ((IPEndPoint)_udp.Client.LocalEndPoint).Port;
-                _sessionToken = !string.IsNullOrWhiteSpace(explicitSessionToken)
+                var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                udp.Client.ReceiveBufferSize = UdpReceiveBufferBytes;
+                int boundPort = ((IPEndPoint)udp.Client.LocalEndPoint).Port;
+                string tokenSnapshot = !string.IsNullOrWhiteSpace(explicitSessionToken)
                     ? explicitSessionToken.Trim()
                     : GenerateSessionTokenHex();
-                _cts = new CancellationTokenSource();
-                _isRunning = true;
-                LastError = string.Empty;
-                string tokenSnapshot = _sessionToken;
-                _recvTask = Task.Run(() => ReceiveLoopAsync(_udp, tokenSnapshot, _cts.Token), _cts.Token);
+                var cts = new CancellationTokenSource();
+                lock (_lifecycleGate)
+                {
+                    _udp = udp;
+                    _boundPort = boundPort;
+                    _sessionToken = tokenSnapshot;
+                    _cts = cts;
+                    _isRunning = true;
+                    _lastError = string.Empty;
+                    _recvTask = Task.Run(() => ReceiveLoopAsync(udp, tokenSnapshot, cts.Token), cts.Token);
+                }
                 return true;
             }
             catch (Exception ex) when (ex is SocketException || ex is IOException || ex is InvalidOperationException)
@@ -116,11 +147,20 @@ namespace JoyfulPascal.Desktop.Creative
 
             try
             {
-                _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-                _udp.Client.ReceiveBufferSize = UdpReceiveBufferBytes;
-                int port = ((IPEndPoint)_udp.Client.LocalEndPoint).Port;
-                _boundPort = port;
-                _sessionToken = GenerateSessionTokenHex();
+                var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                udp.Client.ReceiveBufferSize = UdpReceiveBufferBytes;
+                int port = ((IPEndPoint)udp.Client.LocalEndPoint).Port;
+                string tokenSnapshot = GenerateSessionTokenHex();
+                string stopFilePath = Path.Combine(
+                    Path.GetTempPath(),
+                    $"miyuki_webcam_stop_{Guid.NewGuid():N}.flag");
+                lock (_lifecycleGate)
+                {
+                    _udp = udp;
+                    _boundPort = port;
+                    _sessionToken = tokenSnapshot;
+                    _stopFilePath = stopFilePath;
+                }
 
                 var psi = new ProcessStartInfo
                 {
@@ -131,7 +171,7 @@ namespace JoyfulPascal.Desktop.Creative
                     RedirectStandardError = true
                 };
                 // Pass per-session secret strictly via child environment variable (never CLI argv).
-                psi.Environment[SessionTokenEnvVar] = _sessionToken;
+                psi.Environment[SessionTokenEnvVar] = tokenSnapshot;
                 psi.ArgumentList.Add(scriptPath);
                 psi.ArgumentList.Add("--source");
                 psi.ArgumentList.Add(trimmedSource);
@@ -143,47 +183,72 @@ namespace JoyfulPascal.Desktop.Creative
                 psi.ArgumentList.Add(Math.Clamp(fps, 10, 60).ToString(CultureInfo.InvariantCulture));
                 psi.ArgumentList.Add("--device");
                 psi.ArgumentList.Add(safeDevice);
+                psi.ArgumentList.Add("--stop-file");
+                psi.ArgumentList.Add(stopFilePath);
                 if (!string.IsNullOrWhiteSpace(recordNpzPath))
                 {
-                    string dir = Path.GetDirectoryName(recordNpzPath);
+                    string fullRecordNpz = Path.GetFullPath(recordNpzPath);
+                    if (PathSecurityHelper.IsUncOrDevicePath(fullRecordNpz) ||
+                        PathSecurityHelper.HasReparsePointInPath(fullRecordNpz))
+                    {
+                        LastError = "Refused unsafe recording path.";
+                        Stop();
+                        return false;
+                    }
+                    string dir = Path.GetDirectoryName(fullRecordNpz);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                     psi.ArgumentList.Add("--record-npz");
-                    psi.ArgumentList.Add(Path.GetFullPath(recordNpzPath));
+                    psi.ArgumentList.Add(fullRecordNpz);
                 }
 
-                _process = Process.Start(psi);
-                if (_process == null)
+                Process startedProc = Process.Start(psi);
+                if (startedProc == null)
                 {
                     LastError = "Failed to launch webcam pose streamer process.";
                     Stop();
                     return false;
                 }
-                Process startedProc = _process;
+
+                var cts = new CancellationTokenSource();
+                lock (_lifecycleGate)
+                {
+                    _process = startedProc;
+                    _cts = cts;
+                    _isRunning = true;
+                    _lastError = string.Empty;
+                }
+
                 startedProc.EnableRaisingEvents = true;
                 startedProc.Exited += (_, __) =>
                 {
-                    if (ReferenceEquals(_process, startedProc))
+                    lock (_lifecycleGate)
                     {
-                        _isRunning = false;
-                        if (string.IsNullOrEmpty(LastError))
+                        if (ReferenceEquals(_process, startedProc))
                         {
-                            LastError = "Webcam pose streamer exited unexpectedly.";
+                            _isRunning = false;
+                            if (string.IsNullOrEmpty(_lastError))
+                            {
+                                _lastError = "Webcam pose streamer exited unexpectedly.";
+                            }
                         }
                     }
                 };
                 startedProc.OutputDataReceived += (_, __) => { };
                 startedProc.ErrorDataReceived += (_, evt) =>
                 {
-                    if (!string.IsNullOrWhiteSpace(evt.Data)) LastError = evt.Data.Trim();
+                    RecordProcessStderrIfActive(startedProc, evt.Data);
                 };
                 startedProc.BeginOutputReadLine();
                 startedProc.BeginErrorReadLine();
 
-                _cts = new CancellationTokenSource();
-                _isRunning = true;
-                LastError = string.Empty;
-                string tokenSnapshot = _sessionToken;
-                _recvTask = Task.Run(() => ReceiveLoopAsync(_udp, tokenSnapshot, _cts.Token), _cts.Token);
+                Task recvTask = Task.Run(() => ReceiveLoopAsync(udp, tokenSnapshot, cts.Token), cts.Token);
+                lock (_lifecycleGate)
+                {
+                    if (ReferenceEquals(_cts, cts))
+                    {
+                        _recvTask = recvTask;
+                    }
+                }
                 return true;
             }
             catch (Exception ex) when (ex is SocketException || ex is IOException || ex is System.ComponentModel.Win32Exception || ex is InvalidOperationException)
@@ -196,16 +261,35 @@ namespace JoyfulPascal.Desktop.Creative
 
         public void Stop()
         {
-            _isRunning = false;
-            _boundPort = 0;
-            _sessionToken = string.Empty;
+            CancellationTokenSource cts;
+            UdpClient udp;
+            Task recvTask;
+            Process proc;
+            string stopFilePath;
 
-            CancellationTokenSource cts = _cts;
-            _cts = null;
-            UdpClient udp = _udp;
-            _udp = null;
-            Task recvTask = _recvTask;
-            _recvTask = null;
+            lock (_lifecycleGate)
+            {
+                _isRunning = false;
+                _boundPort = 0;
+                _sessionToken = string.Empty;
+                cts = _cts;
+                _cts = null;
+                udp = _udp;
+                _udp = null;
+                recvTask = _recvTask;
+                _recvTask = null;
+                proc = _process;
+                _process = null;
+                stopFilePath = _stopFilePath;
+                _stopFilePath = null;
+            }
+
+            // BP-02: Signal graceful stop sentinel BEFORE tearing down UDP so Python can exit its
+            // capture loop and flush --record-npz inside its finally: block before any Kill fallback.
+            if (proc != null && !string.IsNullOrWhiteSpace(stopFilePath))
+            {
+                TryWriteStopSentinelSafe(stopFilePath);
+            }
 
             if (cts != null)
             {
@@ -240,17 +324,105 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 SafeExecution.TryBestEffort(() => cts.Dispose());
             }
-            if (_process != null)
+            if (proc != null)
             {
-                KillSafe(_process);
-                _process.Dispose();
-                _process = null;
+                StopProcessGracefullyOrKill(proc, stopFilePath, GracefulShutdownTimeoutMsOverride, out bool exitedGracefully);
+                LastStopExitedGracefully = exitedGracefully;
+                SafeExecution.TryBestEffort(() => proc.Dispose());
+            }
+            else if (!string.IsNullOrWhiteSpace(stopFilePath))
+            {
+                TryDeleteStopSentinelSafe(stopFilePath);
             }
             lock (_frameGate)
             {
                 _latestFrame = null;
                 _hasNewFrame = false;
             }
+        }
+
+        /// <summary>
+        /// BP-02: Requests graceful shutdown via sentinel file and waits up to <paramref name="gracefulTimeoutMs"/>
+        /// for the child process to flush outputs and exit before falling back to <see cref="KillSafe"/>.
+        /// </summary>
+        public static bool StopProcessGracefullyOrKill(
+            Process process,
+            string stopFilePath,
+            int gracefulTimeoutMs,
+            out bool exitedGracefully)
+        {
+            exitedGracefully = false;
+            if (process == null)
+            {
+                TryDeleteStopSentinelSafe(stopFilePath);
+                return false;
+            }
+
+            try
+            {
+                bool alreadyExited = false;
+                try { alreadyExited = process.HasExited; }
+                catch (InvalidOperationException) { alreadyExited = true; }
+
+                if (alreadyExited)
+                {
+                    exitedGracefully = true;
+                    return true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(stopFilePath))
+                {
+                    TryWriteStopSentinelSafe(stopFilePath);
+                    int waitMs = Math.Clamp(gracefulTimeoutMs, 50, 15000);
+                    try
+                    {
+                        if (process.WaitForExit(waitMs))
+                        {
+                            exitedGracefully = true;
+                            return true;
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        exitedGracefully = true;
+                        return true;
+                    }
+                    catch (System.ComponentModel.Win32Exception)
+                    {
+                        // Fall through to KillSafe
+                    }
+                }
+
+                KillSafe(process);
+                try { process.WaitForExit(500); }
+                catch (InvalidOperationException) { /* Already exited */ }
+                catch (System.ComponentModel.Win32Exception) { /* Exiting */ }
+                return true;
+            }
+            finally
+            {
+                TryDeleteStopSentinelSafe(stopFilePath);
+            }
+        }
+
+        private static void TryWriteStopSentinelSafe(string stopFilePath)
+        {
+            if (string.IsNullOrWhiteSpace(stopFilePath)) return;
+            SafeExecution.TryBestEffort(() =>
+            {
+                string dir = Path.GetDirectoryName(stopFilePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(stopFilePath, "stop\n", Encoding.UTF8);
+            });
+        }
+
+        private static void TryDeleteStopSentinelSafe(string stopFilePath)
+        {
+            if (string.IsNullOrWhiteSpace(stopFilePath)) return;
+            SafeExecution.TryBestEffort(() =>
+            {
+                if (File.Exists(stopFilePath)) File.Delete(stopFilePath);
+            });
         }
 
         public bool TryDequeueLatestFrame(out LivePoseFrame frame)
@@ -419,19 +591,16 @@ namespace JoyfulPascal.Desktop.Creative
 
         public static string FindMocapScriptPath(string scriptFileName)
         {
-            string[] roots = { Application.dataPath, Directory.GetCurrentDirectory(), AppDomain.CurrentDomain.BaseDirectory };
-            for (int r = 0; r < roots.Length; r++)
-            {
-                if (string.IsNullOrEmpty(roots[r])) continue;
-                var dir = new DirectoryInfo(roots[r]);
-                for (int d = 0; d < 6 && dir != null; d++)
-                {
-                    string candidate = Path.Combine(dir.FullName, "tools", "mocap", scriptFileName);
-                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-                    dir = dir.Parent;
-                }
-            }
-            return null;
+            return FindMocapScriptPath(scriptFileName, trustedRootsOverride: null);
+        }
+
+        public static string FindMocapScriptPath(string scriptFileName, IEnumerable<string> trustedRootsOverride)
+        {
+            return MixamoFbxImportService.FindTrustedToolScriptPath(
+                trustedRootsOverride,
+                "tools",
+                "mocap",
+                scriptFileName);
         }
 
         private static float ReadExpr(Dictionary<string, object> map, string key) =>
@@ -894,7 +1063,7 @@ namespace JoyfulPascal.Desktop.Creative
                     }
                     if (restartCpuForPassive)
                     {
-                        RestartPassiveCpuProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap);
+                        RestartPassiveProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap, preferCpu: true);
                     }
                     return false;
                 }
@@ -1060,7 +1229,7 @@ namespace JoyfulPascal.Desktop.Creative
                     }
                     if (restartCpuForPassive)
                     {
-                        RestartPassiveCpuProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap);
+                        RestartPassiveProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap, preferCpu: true);
                     }
                     return false;
                 }
@@ -1105,7 +1274,8 @@ namespace JoyfulPascal.Desktop.Creative
         public void StopMirror()
         {
             bool shouldStopProvider;
-            bool restartCpuForPassive;
+            bool restartPassiveAfterStop;
+            bool restartPassivePreferCpu;
             string passiveSourceSnap;
             int passiveFpsSnap;
             bool mirrorFlipSnap;
@@ -1114,9 +1284,12 @@ namespace JoyfulPascal.Desktop.Creative
                 _mirrorSessionSeq++;
                 _isFullMirrorRequested = false;
                 bool keepPassive = !_disposed && _passiveConsumers.Count > 0;
-                restartCpuForPassive = keepPassive &&
-                    _passivePreferCpu &&
-                    string.Equals(_activeProviderDevice, "cuda", StringComparison.OrdinalIgnoreCase);
+                bool wasRecording = _mirrorState.IsRecording || !string.IsNullOrWhiteSpace(_activeRecordNpzPath);
+                restartPassiveAfterStop = keepPassive &&
+                    (wasRecording ||
+                     (_passivePreferCpu &&
+                      string.Equals(_activeProviderDevice, "cuda", StringComparison.OrdinalIgnoreCase)));
+                restartPassivePreferCpu = _passivePreferCpu;
                 passiveSourceSnap = _passiveSource;
                 passiveFpsSnap = _passiveFps;
                 mirrorFlipSnap = _mirrorState.MirrorFlip;
@@ -1136,27 +1309,27 @@ namespace JoyfulPascal.Desktop.Creative
                 _lastSmoothedSourceTimestamp = -1L;
                 _hasCoachSmoothedFrame = false;
                 _lastCoachSmoothedTimestamp = -1L;
-                shouldStopProvider = !keepPassive || restartCpuForPassive;
+                shouldStopProvider = !keepPassive || restartPassiveAfterStop;
             }
             ReleaseVramLeaseSafe();
             if (shouldStopProvider)
             {
                 _provider.Stop();
             }
-            if (restartCpuForPassive)
+            if (restartPassiveAfterStop)
             {
-                RestartPassiveCpuProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap);
+                RestartPassiveProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap, restartPassivePreferCpu);
             }
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("Webcam mirror stopped."));
         }
 
-        private void RestartPassiveCpuProviderSafe(string source, int fps, bool mirrorFlip)
+        private void RestartPassiveProviderSafe(string source, int fps, bool mirrorFlip, bool preferCpu)
         {
             bool restarted = false;
             try
             {
                 _provider.MirrorFlip = mirrorFlip;
-                if (_provider is IWebcamHeadTrackDeviceProvider devProvider)
+                if (preferCpu && _provider is IWebcamHeadTrackDeviceProvider devProvider)
                 {
                     restarted = devProvider.StartWithDevice(source, fps, device: "cpu", recordNpzPath: null);
                 }
@@ -1180,7 +1353,7 @@ namespace JoyfulPascal.Desktop.Creative
                 }
                 else
                 {
-                    _activeProviderDevice = restarted ? "cpu" : _activeProviderDevice;
+                    _activeProviderDevice = restarted ? (preferCpu ? "cpu" : "cuda") : _activeProviderDevice;
                     _mirrorState.IsStreaming = restarted;
                 }
             }

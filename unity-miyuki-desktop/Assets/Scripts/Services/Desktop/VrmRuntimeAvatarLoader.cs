@@ -335,6 +335,81 @@ namespace JoyfulPascal.Desktop.Desktop
             return loadResult;
         }
 
+        /// <summary>
+        /// SEC-10: Validates a filename stored in slots.json as a single safe path segment strictly
+        /// contained inside <paramref name="slotsDirectory"/> with expected extension and zero reparse points.
+        /// </summary>
+        public static bool TryResolveSafeWardrobeSlotFilePath(
+            string slotsDirectory,
+            string fileName,
+            string expectedExtension,
+            out string canonicalPath)
+        {
+            canonicalPath = string.Empty;
+            if (string.IsNullOrWhiteSpace(slotsDirectory) || string.IsNullOrWhiteSpace(fileName))
+            {
+                return false;
+            }
+
+            string trimmedName = fileName.Trim();
+            if (trimmedName.Length > 255 ||
+                Path.IsPathRooted(trimmedName) ||
+                trimmedName.Contains("..", StringComparison.Ordinal) ||
+                trimmedName.IndexOf('/') >= 0 ||
+                trimmedName.IndexOf('\\') >= 0 ||
+                trimmedName.IndexOf(':') >= 0 ||
+                trimmedName.IndexOf('\0') >= 0)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < trimmedName.Length; i++)
+            {
+                if (char.IsControl(trimmedName[i])) return false;
+            }
+
+            if (!string.Equals(Path.GetFileName(trimmedName), trimmedName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(expectedExtension) &&
+                !string.Equals(Path.GetExtension(trimmedName), expectedExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            string canonicalRoot;
+            string candidate;
+            try
+            {
+                canonicalRoot = Path.GetFullPath(slotsDirectory.Trim())
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                candidate = Path.GetFullPath(Path.Combine(canonicalRoot, trimmedName));
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException)
+            {
+                return false;
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(canonicalRoot) ||
+                PathSecurityHelper.IsUncOrDevicePath(candidate) ||
+                PathSecurityHelper.HasReparsePointInPath(canonicalRoot) ||
+                PathSecurityHelper.HasReparsePointInPath(candidate))
+            {
+                return false;
+            }
+
+            string rootPrefix = canonicalRoot + Path.DirectorySeparatorChar;
+            if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            canonicalPath = candidate;
+            return true;
+        }
+
         public async Task<AvatarLoadResult> ActivateWardrobeSlotAsync(string slotId, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(slotId))
@@ -348,10 +423,10 @@ namespace JoyfulPascal.Desktop.Desktop
                 return new AvatarLoadResult(false, ActiveModelPath, $"Wardrobe slot '{slotId}' was not found.");
             }
 
-            string slotVrmPath = Path.Combine(_wardrobeSlotsDirectory, entry.vrmFileName);
-            if (!File.Exists(slotVrmPath))
+            if (!TryResolveSafeWardrobeSlotFilePath(_wardrobeSlotsDirectory, entry.vrmFileName, ".vrm", out string slotVrmPath) ||
+                !File.Exists(slotVrmPath))
             {
-                return new AvatarLoadResult(false, ActiveModelPath, $"Missing .vrm file for slot '{entry.displayName}'.");
+                return new AvatarLoadResult(false, ActiveModelPath, $"Missing or invalid .vrm file for slot '{entry.displayName}'.");
             }
 
             return await LoadCustomVrmInternalAsync(slotVrmPath, entry.slotId, entry.displayName, cancellationToken);
@@ -377,8 +452,14 @@ namespace JoyfulPascal.Desktop.Desktop
             _wardrobeSlots.Remove(entry);
             SaveWardrobeSlotsIndex();
 
-            TryDeleteFile(Path.Combine(_wardrobeSlotsDirectory, entry.vrmFileName));
-            TryDeleteFile(Path.Combine(_wardrobeSlotsDirectory, entry.thumbnailFileName));
+            if (TryResolveSafeWardrobeSlotFilePath(_wardrobeSlotsDirectory, entry.vrmFileName, ".vrm", out string safeVrmPath))
+            {
+                TryDeleteFile(safeVrmPath);
+            }
+            if (TryResolveSafeWardrobeSlotFilePath(_wardrobeSlotsDirectory, entry.thumbnailFileName, ".png", out string safeThumbPath))
+            {
+                TryDeleteFile(safeThumbPath);
+            }
 
             if (wasActive)
             {
@@ -399,9 +480,12 @@ namespace JoyfulPascal.Desktop.Desktop
 
         public Texture2D LoadSlotThumbnailTexture(WardrobeSlotEntry entry)
         {
-            if (entry == null || string.IsNullOrWhiteSpace(entry.thumbnailFileName)) return null;
-            string thumbPath = Path.Combine(_wardrobeSlotsDirectory, entry.thumbnailFileName);
-            if (!File.Exists(thumbPath)) return null;
+            if (entry == null ||
+                !TryResolveSafeWardrobeSlotFilePath(_wardrobeSlotsDirectory, entry.thumbnailFileName, ".png", out string thumbPath) ||
+                !File.Exists(thumbPath))
+            {
+                return null;
+            }
             try
             {
                 byte[] bytes = File.ReadAllBytes(thumbPath);
@@ -436,7 +520,7 @@ namespace JoyfulPascal.Desktop.Desktop
         {
             _wardrobeSlots.Clear();
             string indexPath = Path.Combine(_wardrobeSlotsDirectory, WardrobeIndexFileName);
-            if (!File.Exists(indexPath)) return;
+            if (!File.Exists(indexPath) || PathSecurityHelper.HasReparsePointInPath(indexPath)) return;
 
             try
             {
@@ -447,11 +531,18 @@ namespace JoyfulPascal.Desktop.Desktop
                     for (int i = 0; i < dto.slots.Count; i++)
                     {
                         WardrobeSlotEntry e = dto.slots[i];
-                        if (e == null || string.IsNullOrWhiteSpace(e.slotId) || string.IsNullOrWhiteSpace(e.vrmFileName)) continue;
-                        if (File.Exists(Path.Combine(_wardrobeSlotsDirectory, e.vrmFileName)))
+                        if (e == null || string.IsNullOrWhiteSpace(e.slotId)) continue;
+                        if (!TryResolveSafeWardrobeSlotFilePath(_wardrobeSlotsDirectory, e.vrmFileName, ".vrm", out string safeVrmPath) ||
+                            !File.Exists(safeVrmPath))
                         {
-                            _wardrobeSlots.Add(e);
+                            continue;
                         }
+                        if (!string.IsNullOrWhiteSpace(e.thumbnailFileName) &&
+                            !TryResolveSafeWardrobeSlotFilePath(_wardrobeSlotsDirectory, e.thumbnailFileName, ".png", out _))
+                        {
+                            e.thumbnailFileName = string.Empty;
+                        }
+                        _wardrobeSlots.Add(e);
                     }
                 }
             }

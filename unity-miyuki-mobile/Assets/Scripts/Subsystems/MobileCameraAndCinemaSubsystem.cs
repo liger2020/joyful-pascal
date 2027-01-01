@@ -58,6 +58,8 @@ namespace JoyfulPascal.Mobile
         private float _deskWindowDz = DeskWindow3DSolver.DefaultNominalDistanceMeters;
         private bool _deskWindowProjectionApplied;
         private bool _deskWindowSuspendedForSnapshot;
+        private bool _isCapturingSnapshot;
+        private VolumeProfile _ownedClonedVolumeProfile;
 
         private bool _hasSavedCinemaExposure;
         private bool _savedCinemaExpActive;
@@ -67,6 +69,29 @@ namespace JoyfulPascal.Mobile
         public MobileCameraAndCinemaSubsystem(MiyukiMobileBootstrap host)
         {
             _host = host;
+        }
+
+        internal void Dispose()
+        {
+            if (_ownedClonedVolumeProfile != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_ownedClonedVolumeProfile);
+                else UnityEngine.Object.DestroyImmediate(_ownedClonedVolumeProfile);
+                _ownedClonedVolumeProfile = null;
+            }
+        }
+
+        private VolumeProfile ResolveVolumeProfile(Volume globalVolume)
+        {
+            if (globalVolume == null) return null;
+            if (globalVolume.sharedProfile != null) return globalVolume.sharedProfile;
+            // Fallback to instantiated profile only if sharedProfile is null, and track for OnDestroy cleanup.
+            VolumeProfile cloned = globalVolume.profile;
+            if (cloned != null && _ownedClonedVolumeProfile == null)
+            {
+                _ownedClonedVolumeProfile = cloned;
+            }
+            return cloned;
         }
 
         internal string ApplyThermalTierRenderSettings(string tier)
@@ -126,7 +151,8 @@ namespace JoyfulPascal.Mobile
                 }
             }
             Volume globalVolume = _host.EnsureGlobalVolume();
-            if (globalVolume != null && globalVolume.profile != null && globalVolume.profile.TryGet(out Bloom bloom))
+            VolumeProfile volProfile = ResolveVolumeProfile(globalVolume);
+            if (volProfile != null && volProfile.TryGet(out Bloom bloom))
             {
                 bloom.active = postFxEnabled;
                 bloom.intensity.overrideState = true;
@@ -350,8 +376,9 @@ namespace JoyfulPascal.Mobile
                 return;
             }
             Volume globalVolume = _host.GlobalVolume;
-            if (globalVolume != null && globalVolume.profile != null &&
-                globalVolume.profile.TryGet(out ColorAdjustments ca) && ca != null)
+            VolumeProfile volProfile = ResolveVolumeProfile(globalVolume);
+            if (volProfile != null &&
+                volProfile.TryGet(out ColorAdjustments ca) && ca != null)
             {
                 if (!_hasSavedCinemaExposure)
                 {
@@ -370,8 +397,9 @@ namespace JoyfulPascal.Mobile
             if (!_hasSavedCinemaExposure) return;
             _hasSavedCinemaExposure = false;
             Volume globalVolume = _host.GlobalVolume;
-            if (globalVolume != null && globalVolume.profile != null &&
-                globalVolume.profile.TryGet(out ColorAdjustments ca) && ca != null)
+            VolumeProfile volProfile = ResolveVolumeProfile(globalVolume);
+            if (volProfile != null &&
+                volProfile.TryGet(out ColorAdjustments ca) && ca != null)
             {
                 ca.postExposure.overrideState = _savedCinemaExpOverride;
                 ca.postExposure.value = _savedCinemaExpValue;
@@ -381,80 +409,85 @@ namespace JoyfulPascal.Mobile
 
         internal void CaptureSnapshot(int maxDim, float quality)
         {
+            // BP-16: Prevent re-entrant snapshot coroutines from racing RenderTexture.active / DeskWindow state.
+            if (_isCapturingSnapshot || _host == null) return;
+            _isCapturingSnapshot = true;
             _host.StartCoroutine(CaptureSnapshotCoroutine(Mathf.Clamp(maxDim, 128, 1920), Mathf.Clamp(quality, 0.3f, 0.98f)));
         }
 
         private IEnumerator CaptureSnapshotCoroutine(int maxDim, float quality)
         {
             bool wasDeskWindowApplied = _deskWindowProjectionApplied;
-            if (wasDeskWindowApplied)
-            {
-                _deskWindowSuspendedForSnapshot = true;
-                UpdateCameraTransform();
-            }
-            yield return new WaitForEndOfFrame();
-            int srcW = Screen.width;
-            int srcH = Screen.height;
-            if (srcW <= 0 || srcH <= 0)
+            Texture2D rawTex = null;
+            Texture2D exportTex = null;
+            RenderTexture downRt = null;
+            RenderTexture prevActive = null;
+            bool capturedPrevActive = false;
+            try
             {
                 if (wasDeskWindowApplied)
                 {
-                    _deskWindowSuspendedForSnapshot = false;
+                    _deskWindowSuspendedForSnapshot = true;
                     UpdateCameraTransform();
                 }
-                _host.Bridge?.NotifySnapshotCaptured(
-                    string.Empty, 0, 0,
-                    _host.StageEnv.RoomStage, _host.Facial.Emotion, _host.Facial.Gesture, _host.PoseFrozen);
-                yield break;
-            }
-
-            Texture2D rawTex = new Texture2D(srcW, srcH, TextureFormat.RGB24, false);
-            Texture2D exportTex = rawTex;
-            RenderTexture downRt = null;
-            RenderTexture prevActive = null;
-            try
-            {
-                rawTex.ReadPixels(new Rect(0, 0, srcW, srcH), 0, 0, false);
-                rawTex.Apply(false, false);
-
-                int outW = srcW;
-                int outH = srcH;
-                int maxSrc = Mathf.Max(srcW, srcH);
-                if (maxSrc > maxDim)
+                yield return new WaitForEndOfFrame();
+                int srcW = Screen.width;
+                int srcH = Screen.height;
+                if (srcW <= 0 || srcH <= 0)
                 {
-                    float scale = maxDim / (float)maxSrc;
-                    outW = Mathf.Max(16, Mathf.RoundToInt(srcW * scale));
-                    outH = Mathf.Max(16, Mathf.RoundToInt(srcH * scale));
-                    downRt = RenderTexture.GetTemporary(outW, outH, 0, RenderTextureFormat.ARGB32);
-                    Graphics.Blit(rawTex, downRt);
-                    prevActive = RenderTexture.active;
-                    RenderTexture.active = downRt;
-                    exportTex = new Texture2D(outW, outH, TextureFormat.RGB24, false);
-                    exportTex.ReadPixels(new Rect(0, 0, outW, outH), 0, 0, false);
-                    exportTex.Apply(false, false);
-                    RenderTexture.active = prevActive;
+                    _host.Bridge?.NotifySnapshotCaptured(
+                        string.Empty, 0, 0,
+                        _host.StageEnv.RoomStage, _host.Facial.Emotion, _host.Facial.Gesture, _host.PoseFrozen);
+                    yield break;
                 }
 
-                byte[] jpg = exportTex.EncodeToJPG(Mathf.RoundToInt(quality * 100f));
-                string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(jpg);
-                _host.Bridge?.NotifySnapshotCaptured(
-                    dataUrl, outW, outH,
-                    _host.StageEnv.RoomStage, _host.Facial.Emotion, _host.Facial.Gesture, _host.PoseFrozen);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[MiyukiMobileBootstrap] Snapshot capture failed: {ex.Message}");
-                _host.Bridge?.NotifySnapshotCaptured(
-                    string.Empty, 0, 0,
-                    _host.StageEnv.RoomStage, _host.Facial.Emotion, _host.Facial.Gesture, _host.PoseFrozen);
+                try
+                {
+                    rawTex = new Texture2D(srcW, srcH, TextureFormat.RGB24, false);
+                    exportTex = rawTex;
+                    rawTex.ReadPixels(new Rect(0, 0, srcW, srcH), 0, 0, false);
+                    rawTex.Apply(false, false);
+
+                    int outW = srcW;
+                    int outH = srcH;
+                    int maxSrc = Mathf.Max(srcW, srcH);
+                    if (maxSrc > maxDim)
+                    {
+                        float scale = maxDim / (float)maxSrc;
+                        outW = Mathf.Max(16, Mathf.RoundToInt(srcW * scale));
+                        outH = Mathf.Max(16, Mathf.RoundToInt(srcH * scale));
+                        downRt = RenderTexture.GetTemporary(outW, outH, 0, RenderTextureFormat.ARGB32);
+                        Graphics.Blit(rawTex, downRt);
+                        prevActive = RenderTexture.active;
+                        capturedPrevActive = true;
+                        RenderTexture.active = downRt;
+                        exportTex = new Texture2D(outW, outH, TextureFormat.RGB24, false);
+                        exportTex.ReadPixels(new Rect(0, 0, outW, outH), 0, 0, false);
+                        exportTex.Apply(false, false);
+                        RenderTexture.active = prevActive;
+                    }
+
+                    byte[] jpg = exportTex.EncodeToJPG(Mathf.RoundToInt(quality * 100f));
+                    string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(jpg);
+                    _host.Bridge?.NotifySnapshotCaptured(
+                        dataUrl, outW, outH,
+                        _host.StageEnv.RoomStage, _host.Facial.Emotion, _host.Facial.Gesture, _host.PoseFrozen);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[MiyukiMobileBootstrap] Snapshot capture failed: {ex.Message}");
+                    _host.Bridge?.NotifySnapshotCaptured(
+                        string.Empty, 0, 0,
+                        _host.StageEnv.RoomStage, _host.Facial.Emotion, _host.Facial.Gesture, _host.PoseFrozen);
+                }
             }
             finally
             {
-                if (downRt != null)
+                if (capturedPrevActive && RenderTexture.active == downRt)
                 {
-                    if (RenderTexture.active == downRt) RenderTexture.active = prevActive;
-                    RenderTexture.ReleaseTemporary(downRt);
+                    RenderTexture.active = prevActive;
                 }
+                if (downRt != null) RenderTexture.ReleaseTemporary(downRt);
                 if (exportTex != null && exportTex != rawTex) UnityEngine.Object.Destroy(exportTex);
                 if (rawTex != null) UnityEngine.Object.Destroy(rawTex);
                 if (wasDeskWindowApplied)
@@ -462,6 +495,7 @@ namespace JoyfulPascal.Mobile
                     _deskWindowSuspendedForSnapshot = false;
                     UpdateCameraTransform();
                 }
+                _isCapturingSnapshot = false;
             }
         }
     }

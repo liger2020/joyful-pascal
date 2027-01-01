@@ -399,3 +399,71 @@ def test_encode_mv_mp4_hdr10_rgb48le_stdin_roundtrip_and_fallback_chain(tmp_path
     assert out_unaligned.exists() and summary["video_frames"] == 4
 
 
+def test_webcam_streamer_graceful_stop_file_flushes_npz_cleanly(tmp_path: Path):
+    """BP-02: Creating --stop-file terminates a live recording cleanly and flushes --record-npz."""
+    raw_npz = tmp_path / "graceful_stop_raw.npz"
+    stop_flag = tmp_path / "stop_streamer.flag"
+
+    recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    recv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 256 * 1024)
+    recv_sock.bind(("127.0.0.1", 0))
+    recv_sock.settimeout(5.0)
+    port = recv_sock.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            str(MOCAP_DIR / "webcam_pose_streamer.py"),
+            "--source", "synthetic",
+            "--udp-host", "127.0.0.1",
+            "--udp-port", str(port),
+            "--fps", "30",
+            "--max-frames", "3000",
+            "--sleep-realtime",
+            "--record-npz", str(raw_npz),
+            "--stop-file", str(stop_flag),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    received = 0
+    try:
+        while received < 5:
+            data, _ = recv_sock.recvfrom(65535)
+            pkt = json.loads(data.decode("utf-8"))
+            assert pkt["type"] == "live_pose"
+            received += 1
+
+        # Process should still be running continuously and not yet flushed raw_npz
+        assert proc.poll() is None
+        assert not raw_npz.exists()
+
+        # Trigger graceful shutdown via sentinel file
+        stop_flag.write_text("stop\n", encoding="utf-8")
+        stdout, stderr = proc.communicate(timeout=5.0)
+        assert proc.returncode == 0, f"Expected clean exit 0 on --stop-file, got {proc.returncode}: {stderr}"
+        assert "[webcam_pose_streamer] Streamed" in stdout
+    finally:
+        recv_sock.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=3.0)
+
+    assert raw_npz.exists(), "Graceful stop must flush --record-npz inside finally: block."
+    # Ensure atomic temp file was cleaned up
+    leftover_tmps = list(tmp_path.glob("*.tmp.npz"))
+    assert leftover_tmps == []
+
+    with np.load(raw_npz, allow_pickle=False) as raw:
+        n_recorded = int(raw["keypoints_3d"].shape[0])
+        assert 5 <= n_recorded < 3000, f"Expected early graceful stop after >=5 frames, got {n_recorded}"
+        assert raw["keypoints_3d"].shape == (n_recorded, 133, 3)
+        assert raw["keypoints_2d"].shape == (n_recorded, 133, 2)
+        assert raw["scores"].shape == (n_recorded, 133)
+        assert raw["detected_mask"].shape == (n_recorded,)
+        assert bool(np.all(raw["detected_mask"]))
+
+
+

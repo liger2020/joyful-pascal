@@ -21,8 +21,11 @@ import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,7 +75,7 @@ class CinemaStudioDelegate(
   private var burstTimeoutJob: Job? = null
   private var pendingBurstEvs: List<Float> = emptyList()
   private var pendingBurstIndex: Int = 0
-  private val capturedBurstFrames = mutableListOf<Triple<IntArray, Int, Int>>()
+  private val pendingBurstDecodeJobs = mutableListOf<Deferred<Triple<IntArray, Int, Int>?>>()
   private var lastBurstMeta: SnapshotCapturedPayload? = null
 
   init {
@@ -211,7 +214,8 @@ class CinemaStudioDelegate(
     val prefs = _state.value.prefs
     pendingBurstEvs = if (prefs.hdrBracketCount >= 5) listOf(-2.0f, -1.0f, 0.0f, 1.0f, 2.0f) else listOf(-1.5f, 0.0f, 1.5f)
     pendingBurstIndex = 0
-    capturedBurstFrames.clear()
+    pendingBurstDecodeJobs.forEach { it.cancel() }
+    pendingBurstDecodeJobs.clear()
     lastBurstMeta = null
     _state.update { it.copy(isCapturingHdrBurst = true, statusNote = "Capturing ${pendingBurstEvs.size}-EV HDR Burst...") }
 
@@ -238,14 +242,15 @@ class CinemaStudioDelegate(
       return true
     }
 
-    val decodedBytes = runCatching { Base64.getDecoder().decode(raw.replace("\n", "").replace("\r", "")) }.getOrNull()
-    val decodedArgb = decodedBytes?.let { decodeImageToArgb(it) }
-    if (decodedArgb == null) {
-      cancelPendingHdrBurst("HDR Burst decode failed; restored exposure.")
-      return true
+    // BP-19: Offload Base64 + BitmapFactory + getPixels decoding asynchronously onto ioDispatcher
+    // in bracket order so Main thread never blocks during 3/5-EV HDR burst captures.
+    val decodeJob = scope.async(ioDispatcher) {
+      val decodedBytes = runCatching {
+        Base64.getDecoder().decode(raw.replace("\n", "").replace("\r", ""))
+      }.getOrNull()
+      decodedBytes?.let { decodeImageToArgb(it) }
     }
-
-    capturedBurstFrames.add(decodedArgb)
+    pendingBurstDecodeJobs.add(decodeJob)
     lastBurstMeta = payload
     pendingBurstIndex++
     if (pendingBurstIndex < pendingBurstEvs.size) {
@@ -253,19 +258,25 @@ class CinemaStudioDelegate(
       return true
     }
 
-    // All EV brackets captured -> immediately restore neutral 0 EV exposure and fuse via Mertens!
+    // All EV brackets captured -> immediately restore neutral 0 EV exposure and fuse asynchronously via Mertens!
     burstTimeoutJob?.cancel()
     burstTimeoutJob = null
     viewportController.setCinemaExposureBias(0.0f)
-    val framesCopy = capturedBurstFrames.toList()
+    val decodeJobsCopy = pendingBurstDecodeJobs.toList()
     val meta = lastBurstMeta ?: payload
     val prefs = _state.value.prefs
-    capturedBurstFrames.clear()
+    pendingBurstDecodeJobs.clear()
     pendingBurstEvs = emptyList()
     pendingBurstIndex = 0
-    _state.update { it.copy(isCapturingHdrBurst = false, statusNote = "Fusing ${framesCopy.size}-EV Mertens HDR...") }
+    _state.update { it.copy(isCapturingHdrBurst = false, statusNote = "Fusing ${decodeJobsCopy.size}-EV Mertens HDR...") }
 
     scope.launch {
+      val decodedFrames = withContext(ioDispatcher) { decodeJobsCopy.awaitAll() }
+      if (decodedFrames.any { it == null } || decodedFrames.isEmpty()) {
+        _state.update { it.copy(statusNote = "HDR Burst decode failed; restored exposure.") }
+        return@launch
+      }
+      val framesCopy = decodedFrames.filterNotNull()
       val (fusedBytes, cropLabel) = withContext(ioDispatcher) {
         val baseW = framesCopy[0].second
         val baseH = framesCopy[0].third
@@ -343,10 +354,11 @@ class CinemaStudioDelegate(
   private fun cancelPendingHdrBurst(reason: String? = null) {
     burstTimeoutJob?.cancel()
     burstTimeoutJob = null
-    if (_state.value.isCapturingHdrBurst || pendingBurstEvs.isNotEmpty()) {
+    if (_state.value.isCapturingHdrBurst || pendingBurstEvs.isNotEmpty() || pendingBurstDecodeJobs.isNotEmpty()) {
       pendingBurstEvs = emptyList()
       pendingBurstIndex = 0
-      capturedBurstFrames.clear()
+      pendingBurstDecodeJobs.forEach { it.cancel() }
+      pendingBurstDecodeJobs.clear()
       lastBurstMeta = null
       viewportController.setCinemaExposureBias(0.0f)
       _state.update { it.copy(isCapturingHdrBurst = false, statusNote = reason ?: it.statusNote) }

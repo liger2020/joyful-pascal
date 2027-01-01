@@ -16,6 +16,8 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -511,24 +513,27 @@ internal class ArCameraController(
           set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         }
 
-        camera.createCaptureSession(
-          listOf(surface),
-          object : CameraCaptureSession.StateCallback() {
-            override fun onConfigured(session: CameraCaptureSession) {
-              handleSessionConfigured(camera, session, previewRequestBuilder, handler, expectedGeneration)
-            }
+        val sessionCallback = object : CameraCaptureSession.StateCallback() {
+          override fun onConfigured(session: CameraCaptureSession) {
+            handleSessionConfigured(camera, session, previewRequestBuilder, handler, expectedGeneration)
+          }
 
-            override fun onConfigureFailed(session: CameraCaptureSession) {
-              handleSessionConfigureFailed(
-                expectedGeneration = expectedGeneration,
-                matchesCamera = { cameraDevice === camera },
-                isActiveSession = { captureSession === session },
-                closeStaleSession = { runCatching { session.close() } }
-              )
-            }
-          },
-          handler
+          override fun onConfigureFailed(session: CameraCaptureSession) {
+            handleSessionConfigureFailed(
+              expectedGeneration = expectedGeneration,
+              matchesCamera = { cameraDevice === camera },
+              isActiveSession = { captureSession === session },
+              closeStaleSession = { runCatching { session.close() } }
+            )
+          }
+        }
+        val sessionConfig = SessionConfiguration(
+          SessionConfiguration.SESSION_REGULAR,
+          listOf(OutputConfiguration(surface)),
+          { command -> handler.post(command) },
+          sessionCallback
         )
+        camera.createCaptureSession(sessionConfig)
       } catch (e: Exception) {
         stopCamera()
         postError("Failed to configure capture session: ${e.message}")

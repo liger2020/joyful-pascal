@@ -549,16 +549,25 @@ export function applyAnimeMToonRimDefaults(rootOverride = viewerState.currentMod
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m) => {
       if (m && m.isMToonMaterial) {
-        if (m.parametricRimColor !== undefined) {
-          m.parametricRimColor.setHex(isMiyuki ? 0x6ee7b7 : 0xf1f5f9);
+        const rimHex = isMiyuki ? 0x6ee7b7 : 0xf1f5f9;
+        if (m.parametricRimColorFactor && typeof m.parametricRimColorFactor.setHex === 'function') {
+          m.parametricRimColorFactor.setHex(rimHex);
+        } else if (m.parametricRimColor && typeof m.parametricRimColor.setHex === 'function') {
+          m.parametricRimColor.setHex(rimHex);
         }
-        if (m.parametricRimFresnelPower !== undefined) {
+        if (m.parametricRimFresnelPowerFactor !== undefined) {
+          m.parametricRimFresnelPowerFactor = 4.2;
+        } else if (m.parametricRimFresnelPower !== undefined) {
           m.parametricRimFresnelPower = 4.2;
         }
-        if (m.parametricRimLift !== undefined) {
+        if (m.parametricRimLiftFactor !== undefined) {
+          m.parametricRimLiftFactor = 0.08;
+        } else if (m.parametricRimLift !== undefined) {
           m.parametricRimLift = 0.08;
         }
-        if (m.rimLightingMix !== undefined) {
+        if (m.rimLightingMixFactor !== undefined) {
+          m.rimLightingMixFactor = 0.65;
+        } else if (m.rimLightingMix !== undefined) {
           m.rimLightingMix = 0.65;
         }
         m.needsUpdate = true;

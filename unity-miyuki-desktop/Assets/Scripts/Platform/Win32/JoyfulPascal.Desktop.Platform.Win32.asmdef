@@ -3,6 +3,7 @@
     "rootNamespace": "JoyfulPascal.Desktop.Platform.Win32",
     "references": [
         "JoyfulPascal.Desktop.Core",
+        "JoyfulPascal.Miyuki.Core",
         "Unity.InputSystem"
     ],
     "includePlatforms": [],

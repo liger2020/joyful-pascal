@@ -13,6 +13,7 @@ import com.joyfulpascal.companion.ai.CompanionReminder
 import com.joyfulpascal.companion.ai.QuickNoteItem
 import com.joyfulpascal.companion.sync.LanSyncMergeEngine
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,11 +58,75 @@ internal class ChatAndMemoryStore(
     internal const val SQLITE_SYNCHRONOUS_MODE = "NORMAL"
     internal const val SQLITE_WAL_AUTOCHECKPOINT_PAGES = 200
     private val VALID_WAL_CHECKPOINT_MODES = setOf("PASSIVE", "TRUNCATE")
+
+    /**
+     * Coordinates a cross-DB LAN sync commit across `companion_memory.db` (primary) and
+     * `rag_study_vault.db` (secondary) with zero split-brain:
+     * 1. Snapshot secondary DB state before writing.
+     * 2. Write primary DB inside an uncommitted transaction.
+     * 3. Commit secondary DB BEFORE marking primary DB successful (so secondary failure natively
+     *    rolls back primary DB via `endPrimary()`).
+     * 4. If primary DB's final `endPrimary()` commit throws after secondary committed, restore
+     *    secondary DB from its pre-commit snapshot.
+     */
+    internal fun <S> executeCoordinatedCrossDbCommit(
+      snapshotSecondary: () -> S?,
+      beginPrimary: () -> Unit,
+      writePrimary: () -> Unit,
+      commitSecondary: () -> Unit,
+      markPrimarySuccessful: () -> Unit,
+      endPrimary: () -> Unit,
+      restoreSecondary: (S) -> Unit
+    ) {
+      val priorSecondary = snapshotSecondary()
+      var secondaryCommitted = false
+      beginPrimary()
+      try {
+        writePrimary()
+        commitSecondary()
+        secondaryCommitted = true
+        markPrimarySuccessful()
+      } finally {
+        try {
+          endPrimary()
+        } catch (commitErr: Throwable) {
+          if (secondaryCommitted && priorSecondary != null) {
+            runCatching { restoreSecondary(priorSecondary) }
+          }
+          throw commitErr
+        }
+      }
+    }
+  }
+
+  internal interface CrossDbSyncTestDriver {
+    fun snapshotSecondary(): Any?
+    fun beginPrimary()
+    fun writePrimary(
+      encryptedPinnedFacts: List<String>,
+      encodedChatRows: List<ContentValues>,
+      encodedRemRows: List<ContentValues>,
+      encodedNoteRows: List<ContentValues>
+    )
+    fun commitSecondary()
+    fun markPrimarySuccessful()
+    fun endPrimary()
+    fun restoreSecondary(snapshot: Any)
   }
 
   private val dbHelper = CompanionDatabaseHelper(context)
   @Volatile
   internal var sqliteSyncCommitOverrideForTest: ((List<String>, List<ContentValues>, List<ContentValues>, List<ContentValues>) -> Unit)? = null
+  @Volatile
+  internal var crossDbSyncTestDriver: CrossDbSyncTestDriver? = null
+  @Volatile
+  internal var onInsertOrUpdateMessageForTest: ((ChatMessage) -> Unit)? = null
+
+  fun close() = synchronized(repoLock) {
+    runCatching { dbHelper.close() }
+  }
+
+  internal fun dbHelperCloseCountForTest(): Int = dbHelper.closeCountForTest()
 
   init {
     assistantVaultStoreManager.sqliteLoadHookLocked = { loadAssistantVaultFromSqliteLocked() }
@@ -417,6 +482,7 @@ internal class ChatAndMemoryStore(
 
   suspend fun insertOrUpdateMessage(msg: ChatMessage) = withContext(ioDispatcher) {
     synchronized(repoLock) {
+      onInsertOrUpdateMessageForTest?.invoke(msg)
       val db = openWritableDbOrNull("sqliteAccess") ?: return@synchronized
       val cv = buildMessageContentValues(msg) ?: return@synchronized
       db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
@@ -1083,7 +1149,8 @@ internal class ChatAndMemoryStore(
     // BEFORE committing SharedPreferences so a crypto error cannot leave partial state.
     val db = openWritableDbOrNull("sqliteAccess")
     val testCommitHook = sqliteSyncCommitOverrideForTest
-    val willCommitSqlite = db != null || testCommitHook != null
+    val testCrossDbDriver = crossDbSyncTestDriver
+    val willCommitSqlite = db != null || testCommitHook != null || testCrossDbDriver != null
     val pinnedFacts = safeBlocks.filter { it.isPinned }.map { it.content.trim() }.distinct().take(MAX_PINNED_MEMORIES)
     val encryptedPinnedFacts = if (willCommitSqlite) {
       pinnedFacts.map { fact ->
@@ -1137,38 +1204,63 @@ internal class ChatAndMemoryStore(
       throw java.io.IOException("Failed to atomically commit SharedPreferences batch during sync apply")
     }
 
-    // Phase 3: Single atomic SQLite transaction across ALL 4 tables; rollback SharedPreferences on any failure.
+    // Phase 3: Coordinated atomic SQLite commit across companion_memory.db + rag_study_vault.db;
+    // rollback SharedPreferences (and primary/secondary DBs) on any failure.
     try {
-      if (testCommitHook != null) {
+      if (testCrossDbDriver != null) {
+        executeCoordinatedCrossDbCommit(
+          snapshotSecondary = { testCrossDbDriver.snapshotSecondary() },
+          beginPrimary = { testCrossDbDriver.beginPrimary() },
+          writePrimary = {
+            testCrossDbDriver.writePrimary(encryptedPinnedFacts, encodedChatRows, encodedRemRows, encodedNoteRows)
+          },
+          commitSecondary = { testCrossDbDriver.commitSecondary() },
+          markPrimarySuccessful = { testCrossDbDriver.markPrimarySuccessful() },
+          endPrimary = { testCrossDbDriver.endPrimary() },
+          restoreSecondary = { snap -> testCrossDbDriver.restoreSecondary(snap) }
+        )
+      } else if (testCommitHook != null) {
         testCommitHook(encryptedPinnedFacts, encodedChatRows, encodedRemRows, encodedNoteRows)
       } else if (db != null) {
         val now = System.currentTimeMillis()
-        db.transaction {
-          delete("pinned_memories", null, null)
-          for (encFact in encryptedPinnedFacts) {
-            val cv = ContentValues().apply {
-              put("fact", encFact)
-              put("created_at", now)
+        executeCoordinatedCrossDbCommit(
+          snapshotSecondary = {
+            if (preparedRagSqliteSync != null) ragStoreManager.snapshotSqliteSyncOrNull() else null
+          },
+          beginPrimary = { db.beginTransaction() },
+          writePrimary = {
+            db.delete("pinned_memories", null, null)
+            for (encFact in encryptedPinnedFacts) {
+              val cv = ContentValues().apply {
+                put("fact", encFact)
+                put("created_at", now)
+              }
+              db.insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
-            insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
-          }
-          // Non-destructive upsert preserves multi-year encrypted chat history older than the LAN sync window.
-          for (cv in encodedChatRows) {
-            insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-          }
-          if (preparedAssistantVault != null) {
-            delete("assistant_reminders", null, null)
-            for (cv in encodedRemRows) {
-              insertWithOnConflict("assistant_reminders", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            // Non-destructive upsert preserves multi-year encrypted chat history older than the LAN sync window.
+            for (cv in encodedChatRows) {
+              db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            delete("assistant_notes", null, null)
-            for (cv in encodedNoteRows) {
-              insertWithOnConflict("assistant_notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            if (preparedAssistantVault != null) {
+              db.delete("assistant_reminders", null, null)
+              for (cv in encodedRemRows) {
+                db.insertWithOnConflict("assistant_reminders", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+              }
+              db.delete("assistant_notes", null, null)
+              for (cv in encodedNoteRows) {
+                db.insertWithOnConflict("assistant_notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+              }
             }
-          }
-        }
-        // C-3: Atomically commit synced RAG metadata + FSRS cards to rag_study_vault.db on Android devices
-        ragStoreManager.commitSqliteSyncIfPrepared(preparedRagSqliteSync)
+          },
+          commitSecondary = {
+            // C-3 / BP-08: Commit rag_study_vault.db BEFORE marking companion_memory.db successful so a
+            // second-DB failure natively rolls back companion_memory.db (zero split-brain).
+            ragStoreManager.commitSqliteSyncIfPrepared(preparedRagSqliteSync)
+          },
+          markPrimarySuccessful = { db.setTransactionSuccessful() },
+          endPrimary = { db.endTransaction() },
+          restoreSecondary = { snap -> ragStoreManager.restoreSqliteSyncSnapshot(snap) }
+        )
       }
     } catch (t: Throwable) {
       val rollbackEditor = prefs.edit()
@@ -1197,12 +1289,23 @@ internal class ChatAndMemoryStore(
   private class CompanionDatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
+    private val closeCount = AtomicInteger(0)
+
+    internal fun closeCountForTest(): Int = closeCount.get()
+
+    override fun close() {
+      closeCount.incrementAndGet()
+      runCatching { super.close() }
+    }
+
     override fun onConfigure(db: SQLiteDatabase) {
       super.onConfigure(db)
       runCatching {
-        db.enableWriteAheadLogging()
-        db.execSQL("PRAGMA synchronous = $SQLITE_SYNCHRONOUS_MODE")
-        db.execSQL("PRAGMA wal_autocheckpoint = $SQLITE_WAL_AUTOCHECKPOINT_PAGES")
+        RagVaultDatabaseHelper.configureWalPragmas(
+          enableWal = { db.enableWriteAheadLogging() },
+          execSql = { sql -> db.execSQL(sql) },
+          queryAndStep = { sql -> db.rawQuery(sql, null).use { it.moveToFirst() } }
+        )
       }.onFailure { err ->
         val msg = err.message.orEmpty()
         if (!msg.contains("not mocked", ignoreCase = true)) {

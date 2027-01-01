@@ -87,6 +87,14 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- SEC-04: Internal non-exported trampoline so only our own Glance PendingIntents can trigger widget actions -->
+        <activity
+            android:name=".widget.WidgetActionTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <receiver
             android:name=".widget.MiyukiGlanceWidgetReceiver"
             android:exported="true">

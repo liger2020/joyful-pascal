@@ -1038,8 +1038,15 @@ namespace JoyfulPascal.Desktop.Voice
                 timeout = NeuralRequestTimeoutSeconds
             };
             request.SetRequestHeader("Content-Type", "application/json");
+            ApplyKokoroAuthHeader(request, _sidecarManager?.ActiveKokoroAuthToken);
 
             BeginPendingRequest(NeuralPipelineStage.KokoroSpeech, request, text, sapiFallbackText, emotion, rate, volume);
+        }
+
+        public static void ApplyKokoroAuthHeader(UnityWebRequest request, string authToken)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(authToken)) return;
+            request.SetRequestHeader("Authorization", "Bearer " + authToken.Trim());
         }
 
         private void StartVoiceVoxPipeline(
@@ -1820,6 +1827,7 @@ namespace JoyfulPascal.Desktop.Voice
                     timeout = NeuralRequestTimeoutSeconds
                 };
                 req.SetRequestHeader("Content-Type", "application/json");
+                ApplyKokoroAuthHeader(req, _sidecarManager?.ActiveKokoroAuthToken);
                 _prefetch = new PrefetchedSpeechClip
                 {
                     Item = next,

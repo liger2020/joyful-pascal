@@ -7,6 +7,7 @@
     <exclude domain="file" path="custom_models" />
     <exclude domain="file" path="custom_dances" />
     <exclude domain="file" path="custom_splats" />
+    <exclude domain="file" path="custom_accessories" />
     <exclude domain="file" path="creator_packs" />
     <exclude domain="file" path="photo_diary" />
     <exclude domain="file" path="lan_sync_staging" />

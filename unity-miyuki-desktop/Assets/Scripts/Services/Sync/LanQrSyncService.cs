@@ -47,9 +47,13 @@ namespace JoyfulPascal.Desktop.Sync
     {
         public const int DefaultPairingTtlSeconds = 300;
         public const int MaxConcurrentClients = 4;
+        public const int MaxConcurrentClientsPerIp = 2;
         public const int ClientIoTimeoutMs = 10000;
+        public const int DefaultPreAuthHandshakeTimeoutMs = 3000;
 
         public int ClientIoTimeoutMsOverride { get; set; } = ClientIoTimeoutMs;
+        public int PreAuthHandshakeTimeoutMsOverride { get; set; } = DefaultPreAuthHandshakeTimeoutMs;
+        public int MaxClientsPerIpOverride { get; set; } = MaxConcurrentClientsPerIp;
 
         private readonly object _sessionLock = new object();
         private readonly object _storageSyncLock = new object();
@@ -141,9 +145,12 @@ namespace JoyfulPascal.Desktop.Sync
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            _initialized = false;
+            lock (_sessionLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _initialized = false;
+            }
             StopPairingSession("Stopped.");
         }
 
@@ -152,7 +159,10 @@ namespace JoyfulPascal.Desktop.Sync
             IPAddress bindAddressOverride = null,
             string advertisedHostOverride = null)
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(LanQrSyncService));
+            lock (_sessionLock)
+            {
+                if (_disposed) throw new ObjectDisposedException(nameof(LanQrSyncService));
+            }
 
             StopPairingSession();
 
@@ -169,34 +179,81 @@ namespace JoyfulPascal.Desktop.Sync
             IPAddress bindAddr = bindAddressOverride
                 ?? (LanIpValidator.TryParseAllowedAddress(host, out IPAddress selectedAddr) ? selectedAddr : IPAddress.Loopback);
             var listener = new TcpListener(bindAddr, 0);
-            listener.Start();
-            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            CancellationTokenSource cts = null;
+            Texture2D newTex = null;
+            TcpListener displacedListener = null;
+            CancellationTokenSource displacedCts = null;
+            Texture2D displacedTex = null;
+            LanSyncSession session;
+            CancellationToken acceptToken;
+            bool committed = false;
 
-            byte[] masterKey = LanSyncCrypto.GenerateRandomBytes(LanSyncCrypto.MasterKeyBytes);
-            string sessionId = Guid.NewGuid().ToString("N").Substring(0, 16);
-            long expiresAt = NowUtcMs() + safeTtl * 1000L;
-
-            var session = new LanSyncSession(host, port, sessionId, masterKey, expiresAt);
-            string displayUri = QrUriEnricher != null ? QrUriEnricher(session.PairingUri, sessionId) : session.PairingUri;
-            if (string.IsNullOrWhiteSpace(displayUri) || Encoding.UTF8.GetByteCount(displayUri) > 250)
+            try
             {
-                displayUri = session.PairingUri;
-            }
-            bool[,] qrModules = QrMatrixEncoder.EncodeUtf8(displayUri, out _);
-            Texture2D newTex = QrMatrixEncoder.RenderToTexture2D(qrModules, pixelsPerModule: 6, quietZone: 4);
+                listener.Start();
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
-            var cts = new CancellationTokenSource();
-            lock (_sessionLock)
+                byte[] masterKey = LanSyncCrypto.GenerateRandomBytes(LanSyncCrypto.MasterKeyBytes);
+                string sessionId = Guid.NewGuid().ToString("N").Substring(0, 16);
+                long expiresAt = NowUtcMs() + safeTtl * 1000L;
+
+                session = new LanSyncSession(host, port, sessionId, masterKey, expiresAt);
+                string displayUri = QrUriEnricher != null ? QrUriEnricher(session.PairingUri, sessionId) : session.PairingUri;
+                if (string.IsNullOrWhiteSpace(displayUri) || Encoding.UTF8.GetByteCount(displayUri) > 250)
+                {
+                    displayUri = session.PairingUri;
+                }
+                bool[,] qrModules = QrMatrixEncoder.EncodeUtf8(displayUri, out _);
+                newTex = QrMatrixEncoder.RenderToTexture2D(qrModules, pixelsPerModule: 6, quietZone: 4);
+
+                cts = new CancellationTokenSource();
+                lock (_sessionLock)
+                {
+                    if (_disposed)
+                    {
+                        throw new ObjectDisposedException(nameof(LanQrSyncService));
+                    }
+
+                    displacedListener = _listener;
+                    displacedCts = _acceptCts;
+                    displacedTex = _qrTexture;
+
+                    _listener = listener;
+                    _activeSession = session;
+                    _displayPairingUri = displayUri;
+                    _acceptCts = cts;
+                    _qrTexture = newTex;
+                    _statusText = $"Listening on {host}:{port} • Encrypted LAN Sync";
+                    acceptToken = cts.Token;
+                    committed = true;
+                }
+            }
+            finally
             {
-                _listener = listener;
-                _activeSession = session;
-                _displayPairingUri = displayUri;
-                _acceptCts = cts;
-                _qrTexture = newTex;
-                _statusText = $"Listening on {host}:{port} • Encrypted LAN Sync";
+                if (!committed)
+                {
+                    SafeExecution.TryBestEffort(() => listener.Stop());
+                    SafeExecution.TryBestEffort(() => cts?.Dispose());
+                    if (newTex != null) DestroyTextureSafe(newTex);
+                }
             }
 
-            _ = Task.Run(() => AcceptLoopAsync(listener, session, cts.Token));
+            if (displacedCts != null)
+            {
+                SafeExecution.TryBestEffort(() => displacedCts.Cancel());
+                SafeExecution.TryBestEffort(() => displacedCts.Dispose());
+            }
+            if (displacedListener != null)
+            {
+                SafeExecution.TryBestEffort(() => displacedListener.Stop());
+            }
+            if (displacedTex != null)
+            {
+                DestroyTextureSafe(displacedTex);
+            }
+
+            Task.Run(() => AcceptLoopAsync(listener, session, acceptToken))
+                .SafeFireAndForget("LanQrSyncService.AcceptLoop");
             PublishStateChanged();
             return session;
         }
@@ -358,45 +415,147 @@ namespace JoyfulPascal.Desktop.Sync
             }
         }
 
+        public static string NormalizeRemoteIpKey(IPAddress address)
+        {
+            if (address == null) return "unknown";
+            if (address.IsIPv4MappedToIPv6)
+            {
+                address = address.MapToIPv4();
+            }
+            return address.ToString();
+        }
+
+        private static void ReleasePerIpSlot(object perIpGate, Dictionary<string, int> activeClientsByIp, string remoteIp)
+        {
+            if (string.IsNullOrEmpty(remoteIp)) return;
+            lock (perIpGate)
+            {
+                if (activeClientsByIp.TryGetValue(remoteIp, out int c))
+                {
+                    if (c <= 1) activeClientsByIp.Remove(remoteIp);
+                    else activeClientsByIp[remoteIp] = c - 1;
+                }
+            }
+        }
+
         private async Task AcceptLoopAsync(TcpListener listener, LanSyncSession session, CancellationToken ct)
         {
-            var clientGate = new SemaphoreSlim(MaxConcurrentClients, MaxConcurrentClients);
-            while (!ct.IsCancellationRequested)
+            using var clientGate = new SemaphoreSlim(MaxConcurrentClients, MaxConcurrentClients);
+            var perIpGate = new object();
+            var activeClientsByIp = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var activeClientTasks = new ConcurrentDictionary<Task, byte>();
+            try
             {
-                bool gateAcquired = false;
-                TcpClient client = null;
-                try
+                while (!ct.IsCancellationRequested)
                 {
-                    await clientGate.WaitAsync(ct).ConfigureAwait(false);
-                    gateAcquired = true;
-                    client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
-                    TcpClient acceptedClient = client;
-                    client = null;
-                    Task.Run(() => HandleClientWithGateAsync(acceptedClient, session, clientGate, ct))
-                        .SafeFireAndForget("LanQrSyncService.HandleClient");
-                }
-                catch (OperationCanceledException)
-                {
-                    if (gateAcquired) clientGate.Release();
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    if (gateAcquired) clientGate.Release();
-                    break;
-                }
-                catch (SocketException)
-                {
-                    if (gateAcquired) clientGate.Release();
-                    if (ct.IsCancellationRequested) break;
-                }
-                catch (Exception ex)
-                {
-                    client?.Dispose();
-                    if (gateAcquired) clientGate.Release();
-                    if (!ct.IsCancellationRequested)
+                    TcpClient client = null;
+                    string remoteIp = null;
+                    bool ipSlotAcquired = false;
+                    bool gateAcquired = false;
+                    try
                     {
-                        EnqueueStatusUpdate($"Accept error: {ex.Message}");
+                        client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                        remoteIp = NormalizeRemoteIpKey((client.Client?.RemoteEndPoint as IPEndPoint)?.Address);
+                        int perIpCap = Math.Max(1, MaxClientsPerIpOverride);
+
+                        lock (perIpGate)
+                        {
+                            activeClientsByIp.TryGetValue(remoteIp, out int ipCount);
+                            if (ipCount < perIpCap)
+                            {
+                                activeClientsByIp[remoteIp] = ipCount + 1;
+                                ipSlotAcquired = true;
+                            }
+                        }
+                        if (!ipSlotAcquired)
+                        {
+                            SafeExecution.TryBestEffort(() => client.Close());
+                            continue;
+                        }
+
+                        gateAcquired = await clientGate.WaitAsync(0, ct).ConfigureAwait(false);
+                        if (!gateAcquired)
+                        {
+                            ReleasePerIpSlot(perIpGate, activeClientsByIp, remoteIp);
+                            ipSlotAcquired = false;
+                            SafeExecution.TryBestEffort(() => client.Close());
+                            continue;
+                        }
+
+                        TcpClient acceptedClient = client;
+                        string acceptedIp = remoteIp;
+                        client = null;
+                        ipSlotAcquired = false;
+                        gateAcquired = false;
+                        Task clientTask;
+                        try
+                        {
+                            clientTask = Task.Run(() => HandleClientWithGateAsync(acceptedClient, session, clientGate, perIpGate, activeClientsByIp, acceptedIp, ct));
+                        }
+                        catch
+                        {
+                            SafeExecution.TryBestEffort(() => acceptedClient.Close());
+                            SafeExecution.TryBestEffort(() => clientGate.Release());
+                            ReleasePerIpSlot(perIpGate, activeClientsByIp, acceptedIp);
+                            throw;
+                        }
+                        activeClientTasks.TryAdd(clientTask, 0);
+                        _ = clientTask.ContinueWith(
+                            t => activeClientTasks.TryRemove(t, out _),
+                            CancellationToken.None,
+                            TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                        clientTask.SafeFireAndForget("LanQrSyncService.HandleClient");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        client?.Dispose();
+                        break;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        client?.Dispose();
+                        break;
+                    }
+                    catch (SocketException)
+                    {
+                        client?.Dispose();
+                        if (ct.IsCancellationRequested) break;
+                    }
+                    catch (Exception ex)
+                    {
+                        client?.Dispose();
+                        if (!ct.IsCancellationRequested)
+                        {
+                            EnqueueStatusUpdate($"Accept error: {ex.Message}");
+                        }
+                    }
+                    finally
+                    {
+                        if (gateAcquired) SafeExecution.TryBestEffort(() => clientGate.Release());
+                        if (ipSlotAcquired) ReleasePerIpSlot(perIpGate, activeClientsByIp, remoteIp);
+                    }
+                }
+            }
+            finally
+            {
+                var remaining = new List<Task>();
+                foreach (var kvp in activeClientTasks)
+                {
+                    if (kvp.Key != null && !kvp.Key.IsCompleted)
+                    {
+                        remaining.Add(kvp.Key);
+                    }
+                }
+                if (remaining.Count > 0)
+                {
+                    try
+                    {
+                        await Task.WhenAny(Task.WhenAll(remaining), Task.Delay(2000)).ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        // Faults are already isolated per client handler
                     }
                 }
             }
@@ -406,6 +565,9 @@ namespace JoyfulPascal.Desktop.Sync
             TcpClient client,
             LanSyncSession session,
             SemaphoreSlim clientGate,
+            object perIpGate,
+            Dictionary<string, int> activeClientsByIp,
+            string remoteIp,
             CancellationToken ct)
         {
             try
@@ -414,7 +576,15 @@ namespace JoyfulPascal.Desktop.Sync
             }
             finally
             {
-                clientGate.Release();
+                SafeExecution.TryBestEffort(() => clientGate.Release());
+                lock (perIpGate)
+                {
+                    if (activeClientsByIp.TryGetValue(remoteIp, out int c))
+                    {
+                        if (c <= 1) activeClientsByIp.Remove(remoteIp);
+                        else activeClientsByIp[remoteIp] = c - 1;
+                    }
+                }
             }
         }
 
@@ -435,15 +605,17 @@ namespace JoyfulPascal.Desktop.Sync
                 }
 
                 int ioTimeoutMs = Math.Max(50, ClientIoTimeoutMsOverride);
+                int preAuthTimeoutMs = Math.Min(Math.Clamp(PreAuthHandshakeTimeoutMsOverride, 50, 30000), ioTimeoutMs);
                 using (ioCts)
                 {
-                    ioCts.CancelAfter(ioTimeoutMs);
+                    // SEC-06: Enforce shorter pre-auth timeout while waiting for initial encrypted pairing envelope.
+                    ioCts.CancelAfter(preAuthTimeoutMs);
                     CancellationToken ioCt = ioCts.Token;
                     using (CancellationTokenRegistration cancelReg = ioCt.Register(() => SafeExecution.TryBestEffort(() => client.Close())))
                     {
                         try
                         {
-                            client.ReceiveTimeout = ioTimeoutMs;
+                            client.ReceiveTimeout = preAuthTimeoutMs;
                             client.SendTimeout = ioTimeoutMs;
                             using NetworkStream stream = client.GetStream();
 
@@ -455,6 +627,10 @@ namespace JoyfulPascal.Desktop.Sync
                                 EnqueueStatusUpdate($"Rejected LAN packet: {decErr}");
                                 return;
                             }
+
+                            // Upgrade to full I/O timeout once the pairing envelope MAC/decrypt succeeds.
+                            ioCts.CancelAfter(ioTimeoutMs);
+                            client.ReceiveTimeout = ioTimeoutMs;
 
                             if (!CompanionBackupSerializer.TryImportJson(remoteBundleJson, out CompanionBackupBundleDto remoteBundle, out string parseErr))
                             {
@@ -487,16 +663,27 @@ namespace JoyfulPascal.Desktop.Sync
                             await LanSyncCrypto.WriteFramedUtf8Async(stream, replyEnv.ToJson(), ioCt).ConfigureAwait(false);
 
                             string remoteIp = (client.Client?.RemoteEndPoint as IPEndPoint)?.Address?.ToString() ?? string.Empty;
-                            Action<string, byte[], string> onPaired = OnPairingSyncSucceeded;
-                            if (onPaired != null)
-                            {
-                                byte[] keyCopy = new byte[session.MasterKey.Length];
-                                Buffer.BlockCopy(session.MasterKey, 0, keyCopy, 0, keyCopy.Length);
-                                SafeExecution.TryBestEffort(() => onPaired(session.SessionId, keyCopy, remoteIp));
-                            }
+                            string completedSessionId = session.SessionId;
+                            byte[] keyCopy = new byte[session.MasterKey.Length];
+                            Buffer.BlockCopy(session.MasterKey, 0, keyCopy, 0, keyCopy.Length);
 
                             _mainThreadQueue.Enqueue(() =>
                             {
+                                // BP-01: Run pairing enrollment, UI EventBus notifications, and auto-mesh
+                                // listener startup strictly on Unity's main thread (drained via Tick()).
+                                Action<string, byte[], string> onPaired = OnPairingSyncSucceeded;
+                                if (onPaired != null)
+                                {
+                                    try
+                                    {
+                                        onPaired(completedSessionId, keyCopy, remoteIp);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Debug.LogWarning($"[LanQrSyncService] OnPairingSyncSucceeded callback warning: {ex.Message}");
+                                    }
+                                }
+
                                 _completedSyncCount++;
                                 _lastReport = report;
                                 _statusText = report.ToSummaryString();

@@ -160,7 +160,8 @@ class VoiceAndLipSyncManager(
   @Volatile private var activeMoodPitchMultiplier: Float = 1.0f
   @Volatile private var activePreferredVoiceName: String = ""
 
-  private var tts: TextToSpeech? = null
+  @Volatile private var tts: TextToSpeech? = null
+  private val ttsLifecycleLock = Any()
   @Volatile private var isTtsInitialized = false
   @Volatile private var isShutdown = false
   @Volatile private var isStoppingRecognitionManually = false
@@ -174,13 +175,17 @@ class VoiceAndLipSyncManager(
   @Volatile private var activeArticulationBoost: Float = 1.0f
   @Volatile private var activeAsmrSuppressBoost: Boolean = false
 
-  private val pendingSpeechLock = Any()
+  private val speechStateLock = Any()
   private val pendingSpeechQueue = ArrayDeque<QueuedSpeech>()
   private val activeUtterances = ConcurrentHashMap<String, UtteranceEntry>()
   private val lipSyncFallbackJob = AtomicReference<Job?>(null)
   private val wordSubStepJob = AtomicReference<Job?>(null)
   @Volatile private var lastRangeVisemeTimestampMs: Long = 0L
   private var speechRecognizer: SpeechRecognizer? = null
+
+  internal var isRecognitionAvailableForTest: (() -> Boolean)? = null
+  internal var speechRecognizerFactoryForTest: ((Context) -> SpeechRecognizer)? = null
+  internal var ttsSpeakForTest: ((String, Int, String) -> Int)? = null
 
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
   private var audioFocusRequest: AudioFocusRequest? = null
@@ -230,126 +235,172 @@ class VoiceAndLipSyncManager(
     }
   }
 
-  private fun initTextToSpeech() {
-    val engine = TextToSpeech(context.applicationContext) { status ->
-      if (isShutdown) {
-        runCatching {
-          tts?.stop()
-          tts?.shutdown()
-        }
-        return@TextToSpeech
+  private fun abandonAudioFocusIfGenerationMatches(expectedGen: Long) {
+    val am = audioManager ?: return
+    synchronized(audioFocusLock) {
+      val stillIdleForGen = synchronized(speechStateLock) {
+        speechGeneration.get() == expectedGen && activeUtterances.isEmpty()
       }
-      if (status == TextToSpeech.SUCCESS) {
-        applyActiveVoiceToTtsEngine()
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-          override fun onStart(utteranceId: String?) {
-            val entry = utteranceId?.let { activeUtterances[it] } ?: return
-            val gen = entry.generation
-            if (isShutdown || speechGeneration.get() != gen) return
-            wordSubStepJob.getAndSet(null)?.cancel()
-            scope.launch(Dispatchers.Main) {
-              if (!isShutdown && speechGeneration.get() == gen) {
-                onSpeakingStateChanged(true)
-                onSpeechArticulationFrame(SpeechArticulationFrame.createBreathInhale(0.45f))
-              }
-            }
-            startPhonemeCadenceJob(
-              entry.text,
-              generation = gen,
-              initialBreathDelayMs = 48L,
-              articulationBoost = entry.articulationBoost,
-              isAsmrActive = entry.isAsmrActive
-            )
-          }
+      if (!stillIdleForGen) return
+      audioFocusRequest?.let { req ->
+        am.abandonAudioFocusRequest(req)
+        audioFocusRequest = null
+      }
+    }
+  }
 
-          override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-            val entry = utteranceId?.let { activeUtterances[it] } ?: return
-            val gen = entry.generation
-            val fullText = entry.text
-            if (isShutdown || speechGeneration.get() != gen) return
-            if (start in 0 until fullText.length) {
-              val safeEnd = end.coerceIn(start + 1, fullText.length)
-              val stepFrames = buildWordCoarticulationFrames(fullText, start, safeEnd)
-              lastRangeVisemeTimestampMs = System.currentTimeMillis()
-              val subJob = scope.launch(Dispatchers.Main) {
-                for ((idx, artFrame) in stepFrames.withIndex()) {
-                  if (!isActive || isShutdown || speechGeneration.get() != gen || !activeUtterances.containsKey(utteranceId)) {
-                    break
-                  }
-                  lastRangeVisemeTimestampMs = System.currentTimeMillis()
-                  val boosted = SpeechArticulationFrame.applySlowReplayBoost(artFrame, entry.articulationBoost, entry.isAsmrActive)
-                  val (domVowel, domWeight) = boosted.dominantViseme()
-                  onSpeechArticulationFrame(boosted)
-                  onVisemeChanged(domVowel, if (domVowel != null) domWeight.coerceAtLeast(0.55f) else 0f)
-                  if (idx < stepFrames.lastIndex) {
-                    delay(42L)
-                  }
+  private fun onUtteranceFinished(utteranceId: String?) {
+    val finishedGen: Long? = synchronized(speechStateLock) {
+      utteranceId?.let { activeUtterances.remove(it) }
+      if (activeUtterances.isEmpty()) {
+        activeArticulationBoost = 1.0f
+        activeAsmrSuppressBoost = false
+        speechGeneration.incrementAndGet()
+      } else {
+        null
+      }
+    }
+    if (finishedGen != null) {
+      if (speechGeneration.get() == finishedGen) {
+        wordSubStepJob.getAndSet(null)?.cancel()
+      }
+      abandonAudioFocusIfGenerationMatches(finishedGen)
+      stopPhonemeCadenceJob(finishedGen)
+    }
+  }
+
+  private fun handleTtsInitialized(engine: TextToSpeech, status: Int) {
+    if (isShutdown) {
+      runCatching {
+        engine.stop()
+        engine.shutdown()
+      }
+      return
+    }
+    if (status == TextToSpeech.SUCCESS) {
+      applyActiveVoiceToTtsEngine(engine)
+      engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) {
+          val entry = synchronized(speechStateLock) {
+            val found = utteranceId?.let { activeUtterances[it] } ?: return
+            if (isShutdown || speechGeneration.get() != found.generation) return
+            found
+          }
+          val gen = entry.generation
+          wordSubStepJob.getAndSet(null)?.cancel()
+          scope.launch(Dispatchers.Main) {
+            if (!isShutdown && speechGeneration.get() == gen) {
+              onSpeakingStateChanged(true)
+              onSpeechArticulationFrame(SpeechArticulationFrame.createBreathInhale(0.45f))
+            }
+          }
+          startPhonemeCadenceJob(
+            entry.text,
+            generation = gen,
+            initialBreathDelayMs = 48L,
+            articulationBoost = entry.articulationBoost,
+            isAsmrActive = entry.isAsmrActive
+          )
+        }
+
+        override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+          val entry = synchronized(speechStateLock) {
+            val found = utteranceId?.let { activeUtterances[it] } ?: return
+            if (isShutdown || speechGeneration.get() != found.generation) return
+            found
+          }
+          val gen = entry.generation
+          val fullText = entry.text
+          if (start in 0 until fullText.length) {
+            val safeEnd = end.coerceIn(start + 1, fullText.length)
+            val stepFrames = buildWordCoarticulationFrames(fullText, start, safeEnd)
+            lastRangeVisemeTimestampMs = System.currentTimeMillis()
+            val subJob = scope.launch(Dispatchers.Main) {
+              for ((idx, artFrame) in stepFrames.withIndex()) {
+                val stillActive = synchronized(speechStateLock) {
+                  !isShutdown && speechGeneration.get() == gen && activeUtterances.containsKey(utteranceId)
+                }
+                if (!isActive || !stillActive) {
+                  break
+                }
+                lastRangeVisemeTimestampMs = System.currentTimeMillis()
+                val boosted = SpeechArticulationFrame.applySlowReplayBoost(artFrame, entry.articulationBoost, entry.isAsmrActive)
+                val (domVowel, domWeight) = boosted.dominantViseme()
+                onSpeechArticulationFrame(boosted)
+                onVisemeChanged(domVowel, if (domVowel != null) domWeight.coerceAtLeast(0.55f) else 0f)
+                if (idx < stepFrames.lastIndex) {
+                  delay(42L)
                 }
               }
-              wordSubStepJob.getAndSet(subJob)?.cancel()
-              if (speechGeneration.get() != gen || !activeUtterances.containsKey(utteranceId)) {
-                subJob.cancel()
-              }
+            }
+            wordSubStepJob.getAndSet(subJob)?.cancel()
+            val stillValid = synchronized(speechStateLock) {
+              !isShutdown && speechGeneration.get() == gen && activeUtterances.containsKey(utteranceId)
+            }
+            if (!stillValid) {
+              subJob.cancel()
             }
           }
-
-          override fun onDone(utteranceId: String?) {
-            utteranceId?.let { activeUtterances.remove(it) }
-            if (activeUtterances.isEmpty()) {
-              activeArticulationBoost = 1.0f
-              activeAsmrSuppressBoost = false
-              val nextGen = speechGeneration.incrementAndGet()
-              wordSubStepJob.getAndSet(null)?.cancel()
-              abandonAudioFocus()
-              stopPhonemeCadenceJob(nextGen)
-            }
-          }
-
-          @Deprecated("Deprecated in Java")
-          override fun onError(utteranceId: String?) {
-            utteranceId?.let { activeUtterances.remove(it) }
-            if (activeUtterances.isEmpty()) {
-              activeArticulationBoost = 1.0f
-              activeAsmrSuppressBoost = false
-              val nextGen = speechGeneration.incrementAndGet()
-              wordSubStepJob.getAndSet(null)?.cancel()
-              abandonAudioFocus()
-              stopPhonemeCadenceJob(nextGen)
-            }
-          }
-
-          override fun onStop(utteranceId: String?, interrupted: Boolean) {
-            utteranceId?.let { activeUtterances.remove(it) }
-            if (activeUtterances.isEmpty()) {
-              activeArticulationBoost = 1.0f
-              activeAsmrSuppressBoost = false
-              val nextGen = speechGeneration.incrementAndGet()
-              wordSubStepJob.getAndSet(null)?.cancel()
-              abandonAudioFocus()
-              stopPhonemeCadenceJob(nextGen)
-            }
-          }
-        })
-        val drained = synchronized(pendingSpeechLock) {
-          isTtsInitialized = !isShutdown
-          val copy = pendingSpeechQueue.toList()
-          pendingSpeechQueue.clear()
-          copy
         }
-        if (!isShutdown) {
-          drained.forEach { queued ->
-            enqueueSentence(
-              queued.text, queued.rate, queued.pitch, queued.flushFirst,
-              queued.localeOverride, queued.articulationBoost, queued.isAsmrActive
-            )
-          }
+
+        override fun onDone(utteranceId: String?) = onUtteranceFinished(utteranceId)
+
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) = onUtteranceFinished(utteranceId)
+
+        override fun onStop(utteranceId: String?, interrupted: Boolean) = onUtteranceFinished(utteranceId)
+      })
+      val drained = synchronized(speechStateLock) {
+        isTtsInitialized = !isShutdown
+        val copy = pendingSpeechQueue.toList()
+        pendingSpeechQueue.clear()
+        copy
+      }
+      if (!isShutdown) {
+        drained.forEach { queued ->
+          enqueueSentence(
+            queued.text, queued.rate, queued.pitch, queued.flushFirst,
+            queued.localeOverride, queued.articulationBoost, queued.isAsmrActive
+          )
         }
       }
     }
-    if (isShutdown) {
-      runCatching { engine.shutdown() }
-    } else {
-      tts = engine
+  }
+
+  private fun initTextToSpeech() {
+    val engineRef = AtomicReference<TextToSpeech?>(null)
+    val pendingInitStatus = AtomicReference<Int?>(null)
+    val engine = TextToSpeech(context.applicationContext) { status ->
+      val boundEngine = engineRef.get()
+      if (boundEngine == null) {
+        pendingInitStatus.set(status)
+        val raceEngine = engineRef.get()
+        if (raceEngine != null && pendingInitStatus.getAndSet(null) != null) {
+          handleTtsInitialized(raceEngine, status)
+        }
+      } else {
+        handleTtsInitialized(boundEngine, status)
+      }
+    }
+    val published = synchronized(ttsLifecycleLock) {
+      if (isShutdown) {
+        false
+      } else {
+        tts = engine
+        engineRef.set(engine)
+        true
+      }
+    }
+    if (!published) {
+      runCatching {
+        engine.stop()
+        engine.shutdown()
+      }
+      return
+    }
+    val earlyStatus = pendingInitStatus.getAndSet(null)
+    if (earlyStatus != null) {
+      handleTtsInitialized(engine, earlyStatus)
     }
   }
 
@@ -386,8 +437,8 @@ class VoiceAndLipSyncManager(
     )
   }
 
-  private fun applyActiveVoiceToTtsEngine() {
-    val engine = tts ?: return
+  private fun applyActiveVoiceToTtsEngine(targetEngine: TextToSpeech? = tts) {
+    val engine = targetEngine ?: return
     runCatching {
       val langResult = engine.setLanguage(activeVoiceLocale)
       if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -426,58 +477,77 @@ class VoiceAndLipSyncManager(
     val safeBoost = if (articulationBoost.isFinite()) articulationBoost.coerceIn(1.0f, 1.35f) else 1.0f
     val autoStopMs = (clean.length * 55L).coerceIn(1200L, 6500L)
     if (flushFirst) {
-      speechGeneration.incrementAndGet()
       wordSubStepJob.getAndSet(null)?.cancel()
-      activeUtterances.clear()
-      synchronized(pendingSpeechLock) {
+    }
+
+    var initializedNow = false
+    var wasEmpty = false
+    var utteranceId: String? = null
+    var utteranceGen = 0L
+    synchronized(speechStateLock) {
+      if (isShutdown) return
+      if (flushFirst) {
+        speechGeneration.incrementAndGet()
+        activeUtterances.clear()
         pendingSpeechQueue.clear()
+      }
+      wasEmpty = activeUtterances.isEmpty()
+      activeArticulationBoost = safeBoost
+      activeAsmrSuppressBoost = isAsmrActive
+      if (!isTtsInitialized) {
+        pendingSpeechQueue.addLast(QueuedSpeech(clean, rate, pitch, flushFirst, localeOverride, safeBoost, isAsmrActive))
+        initializedNow = false
+        utteranceGen = speechGeneration.get()
+      } else {
+        initializedNow = true
+        if (wasEmpty && !flushFirst) {
+          speechGeneration.incrementAndGet()
+        }
+        utteranceGen = speechGeneration.get()
+        val id = "utt_${UUID.randomUUID()}"
+        activeUtterances[id] = UtteranceEntry(clean, utteranceGen, safeBoost, isAsmrActive)
+        utteranceId = id
       }
     }
 
-    val initializedNow = synchronized(pendingSpeechLock) {
-      if (!isTtsInitialized) {
-        pendingSpeechQueue.addLast(QueuedSpeech(clean, rate, pitch, flushFirst, localeOverride, safeBoost, isAsmrActive))
-        false
-      } else {
-        true
-      }
-    }
-    activeArticulationBoost = safeBoost
-    activeAsmrSuppressBoost = isAsmrActive
     if (!initializedNow) {
       if (flushFirst || lipSyncFallbackJob.get()?.isActive != true) {
         // Animate visemes even if TTS engine is still warming up
-        startPhonemeCadenceJob(clean, autoStopAfterMs = autoStopMs, generation = speechGeneration.get())
+        startPhonemeCadenceJob(clean, autoStopAfterMs = autoStopMs, generation = utteranceGen)
       }
       return
     }
 
-    val needFocus = synchronized(audioFocusLock) { audioFocusRequest == null } || flushFirst
+    val activeEngine = tts
+    val needFocus = synchronized(audioFocusLock) { audioFocusRequest == null } || flushFirst || wasEmpty
     if (needFocus) {
       requestAudioFocus(AudioAttributes.USAGE_ASSISTANT, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
     }
 
     if (localeOverride != null) {
-      runCatching { tts?.setLanguage(localeOverride) }
+      runCatching { activeEngine?.setLanguage(localeOverride) }
     } else {
-      applyActiveVoiceToTtsEngine()
+      applyActiveVoiceToTtsEngine(activeEngine)
     }
     val effRate = if (localeOverride != null || safeBoost > 1.01f) {
       rate.coerceIn(0.6f, 1.8f)
     } else {
       (rate * activeRateScale * activeMoodRateMultiplier).coerceIn(0.6f, 1.8f)
     }
-    tts?.setSpeechRate(effRate)
-    tts?.setPitch((pitch * activePitchScale * activeMoodPitchMultiplier).coerceIn(0.6f, 1.6f))
-    val utteranceGen = speechGeneration.get()
-    val utteranceId = "utt_${UUID.randomUUID()}"
-    activeUtterances[utteranceId] = UtteranceEntry(clean, utteranceGen, safeBoost, isAsmrActive)
+    activeEngine?.setSpeechRate(effRate)
+    activeEngine?.setPitch((pitch * activePitchScale * activeMoodPitchMultiplier).coerceIn(0.6f, 1.6f))
+    val id = utteranceId ?: return
     val queueMode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
     val ttsParams = buildTtsAcousticsBundle(isAsmrActive)
-    val result = tts?.speak(clean, queueMode, ttsParams, utteranceId) ?: TextToSpeech.ERROR
+    val result = ttsSpeakForTest?.invoke(clean, queueMode, id)
+      ?: activeEngine?.speak(clean, queueMode, ttsParams, id)
+      ?: TextToSpeech.ERROR
     if (result == TextToSpeech.ERROR) {
-      activeUtterances.remove(utteranceId)
-      if (activeUtterances.isEmpty()) {
+      val shouldFallback = synchronized(speechStateLock) {
+        activeUtterances.remove(id)
+        activeUtterances.isEmpty() && !isShutdown && speechGeneration.get() == utteranceGen
+      }
+      if (shouldFallback) {
         startPhonemeCadenceJob(
           clean,
           autoStopAfterMs = autoStopMs,
@@ -490,15 +560,16 @@ class VoiceAndLipSyncManager(
   }
 
   fun stopSpeaking() {
-    val nextGen = speechGeneration.incrementAndGet()
-    activeArticulationBoost = 1.0f
-    activeAsmrSuppressBoost = false
-    synchronized(pendingSpeechLock) {
+    val nextGen = synchronized(speechStateLock) {
+      val gen = speechGeneration.incrementAndGet()
+      activeArticulationBoost = 1.0f
+      activeAsmrSuppressBoost = false
       pendingSpeechQueue.clear()
+      activeUtterances.clear()
+      gen
     }
     wordSubStepJob.getAndSet(null)?.cancel()
     runCatching { tts?.stop() }
-    activeUtterances.clear()
     abandonAudioFocus()
     stopPhonemeCadenceJob(nextGen)
   }
@@ -564,11 +635,14 @@ class VoiceAndLipSyncManager(
         }
         delay(68L)
       }
-      if (activeUtterances.isEmpty() && !isShutdown && speechGeneration.get() == generation) {
+      val shouldClearSpeaking = synchronized(speechStateLock) {
+        activeUtterances.isEmpty() && !isShutdown && speechGeneration.get() == generation
+      }
+      if (shouldClearSpeaking) {
         onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
         onVisemeChanged(null, 0f)
         onSpeakingStateChanged(false)
-        abandonAudioFocus()
+        abandonAudioFocusIfGenerationMatches(generation)
       }
     }
     val previousJob = lipSyncFallbackJob.getAndSet(newJob)
@@ -606,19 +680,38 @@ class VoiceAndLipSyncManager(
   }
 
   fun startVoiceListening(languageTagOverride: String? = null) {
+    if (isShutdown) return
     isStoppingRecognitionManually = false
     stopSpeaking()
+    if (isShutdown) return
     requestAudioFocus(AudioAttributes.USAGE_ASSISTANT, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
     scope.launch(Dispatchers.Main) {
+      if (isShutdown) {
+        abandonAudioFocus()
+        return@launch
+      }
       isStoppingRecognitionManually = false
       try {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+        val recognitionAvailable = isRecognitionAvailableForTest?.invoke()
+          ?: SpeechRecognizer.isRecognitionAvailable(context)
+        if (!recognitionAvailable) {
           abandonAudioFocus()
           onVoiceError("On-device Speech Recognition is not available on this device.")
           return@launch
         }
+        if (isShutdown) {
+          abandonAudioFocus()
+          return@launch
+        }
         if (speechRecognizer == null) {
-          speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+          val created = speechRecognizerFactoryForTest?.invoke(context)
+            ?: SpeechRecognizer.createSpeechRecognizer(context)
+          if (isShutdown) {
+            runCatching { created.destroy() }
+            abandonAudioFocus()
+            return@launch
+          }
+          speechRecognizer = created.apply {
             setRecognitionListener(object : RecognitionListener {
               override fun onReadyForSpeech(params: Bundle?) {
                 onListeningStateChanged(true)
@@ -700,6 +793,10 @@ class VoiceAndLipSyncManager(
           }
           putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
           putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        if (isShutdown) {
+          abandonAudioFocus()
+          return@launch
         }
         speechRecognizer?.startListening(intent)
       } catch (e: Exception) {
@@ -824,18 +921,19 @@ class VoiceAndLipSyncManager(
   }
 
   fun shutdown() {
-    val wasActive = activeUtterances.isNotEmpty() || lipSyncFallbackJob.get()?.isActive == true
-    isShutdown = true
-    isTtsInitialized = false
-    speechGeneration.incrementAndGet()
-    synchronized(pendingSpeechLock) {
+    val wasActive = synchronized(speechStateLock) {
+      val active = activeUtterances.isNotEmpty() || lipSyncFallbackJob.get()?.isActive == true
+      isShutdown = true
+      isTtsInitialized = false
+      speechGeneration.incrementAndGet()
       pendingSpeechQueue.clear()
+      activeUtterances.clear()
+      active
     }
     wordSubStepJob.getAndSet(null)?.cancel()
     val job = lipSyncFallbackJob.getAndSet(null)
     job?.cancel()
     lastRangeVisemeTimestampMs = 0L
-    activeUtterances.clear()
     if (wasActive) {
       runCatching {
         onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
@@ -852,10 +950,33 @@ class VoiceAndLipSyncManager(
       }
     }
     releaseTtsReverbLocked()
-    runCatching {
-      tts?.stop()
-      tts?.shutdown()
+    val engineToClose = synchronized(ttsLifecycleLock) {
+      val cur = tts
       tts = null
+      cur
+    }
+    runCatching {
+      engineToClose?.stop()
+      engineToClose?.shutdown()
     }
   }
+
+  internal fun markTtsInitializedForTest(initialized: Boolean) {
+    synchronized(speechStateLock) {
+      isTtsInitialized = initialized
+    }
+  }
+
+  internal fun simulateUtteranceDoneForTest(utteranceId: String?) {
+    onUtteranceFinished(utteranceId)
+  }
+
+  internal fun getSpeechGenerationForTest(): Long = speechGeneration.get()
+
+  internal fun getActiveUtteranceGenerationsForTest(): Map<String, Long> =
+    synchronized(speechStateLock) {
+      activeUtterances.mapValues { it.value.generation }
+    }
+
+  internal fun hasSpeechRecognizerForTest(): Boolean = speechRecognizer != null
 }

@@ -344,10 +344,11 @@ namespace JoyfulPascal.Miyuki.Core
 
         private static Vector4 UnpackSpzV3Quaternion(uint packed)
         {
-            // H5: Official nianticlabs/spz v3 smallest-three packs non-largest axes in DESCENDING index order (3 -> 0).
+            // H5 / BP-22: Official nianticlabs/spz v3 smallest-three packs non-largest axes in DESCENDING
+            // index order (3 -> 0); use 4 stack locals instead of per-splat managed array allocation.
             int largestIdx = (int)(packed >> 30) & 3;
             const float invSqrt2 = 0.70710678f;
-            float[] comps = new float[4];
+            float c0 = 0f, c1 = 0f, c2 = 0f, c3 = 0f;
             float sumSq = 0f;
             uint comp = packed;
             for (int c = 3; c >= 0; c--)
@@ -358,11 +359,18 @@ namespace JoyfulPascal.Miyuki.Core
                 comp >>= 10;
                 float v = (mag / 511f) * invSqrt2;
                 if (neg) v = -v;
-                comps[c] = v;
+                if (c == 0) c0 = v;
+                else if (c == 1) c1 = v;
+                else if (c == 2) c2 = v;
+                else c3 = v;
                 sumSq += v * v;
             }
-            comps[largestIdx] = Mathf.Sqrt(Mathf.Max(0f, 1f - sumSq));
-            return GaussianSplatParser.NormalizeQuaternionXYZWPublic(comps[0], comps[1], comps[2], comps[3]);
+            float reconstructed = Mathf.Sqrt(Mathf.Max(0f, 1f - sumSq));
+            if (largestIdx == 0) c0 = reconstructed;
+            else if (largestIdx == 1) c1 = reconstructed;
+            else if (largestIdx == 2) c2 = reconstructed;
+            else c3 = reconstructed;
+            return GaussianSplatParser.NormalizeQuaternionXYZWPublic(c0, c1, c2, c3);
         }
     }
 }

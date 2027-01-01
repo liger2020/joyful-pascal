@@ -1313,6 +1313,8 @@ namespace JoyfulPascal.Desktop.Voice
             UpdateVocalAndEqBands(spectrum, hzPerBin, safeDt);
         }
 
+        private static readonly float[] EqBandEdgesHz = { 40f, 90f, 180f, 360f, 750f, 1500f, 3200f, 6500f, 12000f };
+
         private void UpdateVocalAndEqBands(float[] spectrum, float hzPerBin, float safeDt)
         {
             int vStart = Mathf.Clamp(Mathf.FloorToInt(300f / hzPerBin), 1, spectrum.Length - 1);
@@ -1325,12 +1327,11 @@ namespace JoyfulPascal.Desktop.Voice
             float normVocal = Mathf.Clamp01(vocalEnergy * 10.5f);
             _vocalBandEnergy01 = Mathf.Lerp(_vocalBandEnergy01, normVocal, 1f - Mathf.Exp(-Mathf.Max(0.005f, safeDt) * 14f));
 
-            // 8 logarithmic EQ bands for Crystal Holo-Stage equalizer pillars
-            float[] bandEdges = { 40f, 90f, 180f, 360f, 750f, 1500f, 3200f, 6500f, 12000f };
+            // 8 logarithmic EQ bands for Crystal Holo-Stage equalizer pillars (BP-22: zero per-frame array alloc)
             for (int b = 0; b < 8; b++)
             {
-                int i0 = Mathf.Clamp(Mathf.FloorToInt(bandEdges[b] / hzPerBin), 1, spectrum.Length - 1);
-                int i1 = Mathf.Clamp(Mathf.CeilToInt(bandEdges[b + 1] / hzPerBin), i0, spectrum.Length - 1);
+                int i0 = Mathf.Clamp(Mathf.FloorToInt(EqBandEdgesHz[b] / hzPerBin), 1, spectrum.Length - 1);
+                int i1 = Mathf.Clamp(Mathf.CeilToInt(EqBandEdgesHz[b + 1] / hzPerBin), i0, spectrum.Length - 1);
                 float bandSum = 0f;
                 for (int k = i0; k <= i1; k++)
                 {

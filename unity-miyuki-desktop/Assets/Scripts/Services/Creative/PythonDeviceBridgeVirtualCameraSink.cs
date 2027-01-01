@@ -19,36 +19,40 @@ namespace JoyfulPascal.Desktop.Creative
     public sealed class PythonDeviceBridgeVirtualCameraSink : IVirtualCameraSink
     {
         private readonly object _frameGate = new object();
+        private readonly object _signalGate = new object();
         private readonly AutoResetEvent _frameSignal = new AutoResetEvent(false);
 
         private Process _process;
         private CancellationTokenSource _cts;
         private Task _writerTask;
+        private byte[] _rgbSlotA;
+        private byte[] _rgbSlotB;
         private byte[] _pendingRgb24;
+        private byte[] _inFlightWriterRgb24;
         private int _expectedRgbBytes;
-        private bool _isActive;
-        private bool _disposed;
+        private int _bufferAllocCount;
+        private volatile bool _isActive;
+        private volatile bool _disposed;
+        private bool _signalDisposed;
         private string _statusDetail = "Not probed";
 
         public string SinkId => "PyVirtualCamDeviceBridge";
         public bool IsActive => _isActive;
         public string StatusDetail => _statusDetail;
+        public int BufferAllocationCount { get { lock (_frameGate) return _bufferAllocCount; } }
 
         public static string FindBridgeScriptPath()
         {
-            string[] roots = { Application.dataPath, Directory.GetCurrentDirectory(), AppDomain.CurrentDomain.BaseDirectory };
-            for (int r = 0; r < roots.Length; r++)
-            {
-                if (string.IsNullOrEmpty(roots[r])) continue;
-                var dir = new DirectoryInfo(roots[r]);
-                for (int d = 0; d < 6 && dir != null; d++)
-                {
-                    string candidate = Path.Combine(dir.FullName, "tools", "vcam", "virtual_cam_bridge.py");
-                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-                    dir = dir.Parent;
-                }
-            }
-            return null;
+            return FindBridgeScriptPath(trustedRootsOverride: null);
+        }
+
+        public static string FindBridgeScriptPath(IEnumerable<string> trustedRootsOverride)
+        {
+            return MixamoFbxImportService.FindTrustedToolScriptPath(
+                trustedRootsOverride,
+                "tools",
+                "vcam",
+                "virtual_cam_bridge.py");
         }
 
         public static VirtualCameraBridgeProbeResult ProbeBridge()
@@ -151,7 +155,7 @@ namespace JoyfulPascal.Desktop.Creative
                 int w = Math.Clamp(config.Width, 16, 3840);
                 int h = Math.Clamp(config.Height, 16, 2160);
                 int fps = Math.Clamp(config.TargetFps, 5, 60);
-                _expectedRgbBytes = w * h * 3;
+                ConfigureRgbSlots(w * h * 3);
 
                 var psi = new ProcessStartInfo
                 {
@@ -201,36 +205,87 @@ namespace JoyfulPascal.Desktop.Creative
             }
         }
 
-        public void PushFrame(byte[] rawPixels, byte[] jpegBytes, byte[] pngBytes, int width, int height, CleanCaptureBackgroundMode bgMode)
+        /// <summary>
+        /// BP-13: Preallocates the 2-slot RGB24 ring buffers once per resolution change so PushFrame
+        /// performs zero per-frame LOH allocations (eliminating 6.2 MB/frame RGBA-&gt;RGB24 churn).
+        /// </summary>
+        public void PrepareRgbDoubleBuffer(int width, int height)
         {
-            if (!_isActive || _disposed || rawPixels == null || _expectedRgbBytes <= 0) return;
+            ConfigureRgbSlots(Math.Clamp(width, 16, 3840) * Math.Clamp(height, 16, 2160) * 3);
+        }
 
-            byte[] rgb24;
-            if (rawPixels.Length == _expectedRgbBytes)
-            {
-                rgb24 = rawPixels;
-            }
-            else if (rawPixels.Length == width * height * 4 && width * height * 3 == _expectedRgbBytes)
-            {
-                rgb24 = new byte[_expectedRgbBytes];
-                int pixels = width * height;
-                for (int i = 0; i < pixels; i++)
-                {
-                    rgb24[i * 3] = rawPixels[i * 4];
-                    rgb24[i * 3 + 1] = rawPixels[i * 4 + 1];
-                    rgb24[i * 3 + 2] = rawPixels[i * 4 + 2];
-                }
-            }
-            else
-            {
-                return;
-            }
+        public bool TryCopyIntoPreallocatedRgbSlot(byte[] rawPixels, int width, int height, out byte[] targetSlot)
+        {
+            targetSlot = null;
+            if (rawPixels == null || width <= 0 || height <= 0) return false;
+            int expected = width * height * 3;
 
             lock (_frameGate)
             {
-                _pendingRgb24 = rgb24;
+                if (_expectedRgbBytes <= 0 || expected != _expectedRgbBytes) return false;
+                if (rawPixels.Length != expected && rawPixels.Length != width * height * 4) return false;
+
+                EnsureRgbSlotsLocked(expected);
+                byte[] slot = ReferenceEquals(_inFlightWriterRgb24, _rgbSlotA) ? _rgbSlotB : _rgbSlotA;
+
+                if (rawPixels.Length == expected)
+                {
+                    Buffer.BlockCopy(rawPixels, 0, slot, 0, expected);
+                }
+                else
+                {
+                    int pixels = width * height;
+                    for (int i = 0; i < pixels; i++)
+                    {
+                        slot[i * 3] = rawPixels[i * 4];
+                        slot[i * 3 + 1] = rawPixels[i * 4 + 1];
+                        slot[i * 3 + 2] = rawPixels[i * 4 + 2];
+                    }
+                }
+
+                _pendingRgb24 = slot;
+                targetSlot = slot;
+                return true;
             }
-            _frameSignal.Set();
+        }
+
+        public void PushFrame(byte[] rawPixels, byte[] jpegBytes, byte[] pngBytes, int width, int height, CleanCaptureBackgroundMode bgMode)
+        {
+            if (!_isActive || _disposed || rawPixels == null) return;
+            if (!TryCopyIntoPreallocatedRgbSlot(rawPixels, width, height, out _)) return;
+            SignalFrameSafe();
+        }
+
+        private void ConfigureRgbSlots(int expectedRgbBytes)
+        {
+            lock (_frameGate)
+            {
+                _expectedRgbBytes = expectedRgbBytes;
+                EnsureRgbSlotsLocked(expectedRgbBytes);
+                _pendingRgb24 = null;
+                _inFlightWriterRgb24 = null;
+            }
+        }
+
+        private void EnsureRgbSlotsLocked(int expectedRgbBytes)
+        {
+            if (expectedRgbBytes <= 0) return;
+            if (_rgbSlotA == null || _rgbSlotA.Length != expectedRgbBytes)
+            {
+                _rgbSlotA = new byte[expectedRgbBytes];
+                _rgbSlotB = new byte[expectedRgbBytes];
+                _bufferAllocCount++;
+            }
+        }
+
+        private void SignalFrameSafe()
+        {
+            lock (_signalGate)
+            {
+                if (_signalDisposed || _disposed) return;
+                try { _frameSignal.Set(); }
+                catch (ObjectDisposedException) { /* Concurrent teardown */ }
+            }
         }
 
         public void Stop()
@@ -239,7 +294,7 @@ namespace JoyfulPascal.Desktop.Creative
             if (_cts != null)
             {
                 SafeExecution.TryBestEffort(() => _cts.Cancel());
-                _frameSignal.Set();
+                SignalFrameSafe();
             }
             if (_process != null)
             {
@@ -262,7 +317,11 @@ namespace JoyfulPascal.Desktop.Creative
                 SafeExecution.TryBestEffort(() => _cts.Dispose());
                 _cts = null;
             }
-            lock (_frameGate) { _pendingRgb24 = null; }
+            lock (_frameGate)
+            {
+                _pendingRgb24 = null;
+                _inFlightWriterRgb24 = null;
+            }
         }
 
         public void Dispose()
@@ -270,7 +329,14 @@ namespace JoyfulPascal.Desktop.Creative
             if (_disposed) return;
             _disposed = true;
             Stop();
-            _frameSignal.Dispose();
+            lock (_signalGate)
+            {
+                if (!_signalDisposed)
+                {
+                    _signalDisposed = true;
+                    SafeExecution.TryBestEffort(() => _frameSignal.Dispose());
+                }
+            }
         }
 
         private void StdinWriterLoop(Process proc, CancellationToken ct)
@@ -280,19 +346,36 @@ namespace JoyfulPascal.Desktop.Creative
                 Stream stdin = proc.StandardInput.BaseStream;
                 while (!ct.IsCancellationRequested && !proc.HasExited)
                 {
-                    _frameSignal.WaitOne(100);
+                    try { _frameSignal.WaitOne(100); }
+                    catch (ObjectDisposedException) { break; }
                     if (ct.IsCancellationRequested || proc.HasExited) break;
 
                     byte[] frame;
+                    int expected;
                     lock (_frameGate)
                     {
                         frame = _pendingRgb24;
                         _pendingRgb24 = null;
+                        _inFlightWriterRgb24 = frame;
+                        expected = _expectedRgbBytes;
                     }
-                    if (frame != null && frame.Length == _expectedRgbBytes)
+                    if (frame != null && frame.Length == expected)
                     {
-                        stdin.Write(frame, 0, frame.Length);
-                        stdin.Flush();
+                        try
+                        {
+                            stdin.Write(frame, 0, frame.Length);
+                            stdin.Flush();
+                        }
+                        finally
+                        {
+                            lock (_frameGate)
+                            {
+                                if (ReferenceEquals(_inFlightWriterRgb24, frame))
+                                {
+                                    _inFlightWriterRgb24 = null;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -300,6 +383,10 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 _isActive = false;
                 _statusDetail = "Device bridge pipe closed";
+            }
+            finally
+            {
+                lock (_frameGate) { _inFlightWriterRgb24 = null; }
             }
         }
     }

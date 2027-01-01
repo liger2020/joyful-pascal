@@ -21,11 +21,13 @@ import com.joyfulpascal.companion.ai.StudyConceptGraph
 import com.joyfulpascal.companion.sync.LanPairedPeerStoreManager
 import com.joyfulpascal.companion.sync.PairedLanPeerRecord
 import com.joyfulpascal.companion.sync.PairedLanPeerStore
+import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
@@ -40,10 +42,14 @@ class DataRepository(
   private val context: Context,
   private val cryptoManager: CryptoManager = CryptoManager(context),
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
-) {
+) : Closeable {
 
   companion object {
     private const val GLTF_MAGIC_LE = 0x46546C67 // "glTF" in ASCII, little-endian uint32
+    private const val GLB_VERSION = 2
+    private const val GLB_CHUNK_JSON = 0x4E4F534A // "JSON"
+    private const val GLB_CHUNK_BIN = 0x004E4942 // "BIN\0"
+    private const val MAX_MODEL_JSON_CHUNK_BYTES = 16 * 1024 * 1024 // 16 MB JSON chunk cap
     internal const val MAX_MODEL_BYTES = 100L * 1024L * 1024L // 100MB maximum
     private const val PREFS_NAME = "miyuki_companion_prefs"
     internal val SHARED_REPO_LOCK = Any()
@@ -208,39 +214,121 @@ class DataRepository(
     internal fun validateModelStream(inputStream: InputStream): Pair<Boolean, Long> =
       copyAndValidateModelStream(inputStream, outputStream = null)
 
+    private fun readFully(inputStream: InputStream, dest: ByteArray, offset: Int = 0, len: Int = dest.size): Int {
+      var total = 0
+      while (total < len) {
+        val count = inputStream.read(dest, offset + total, len - total)
+        if (count == -1) break
+        total += count
+      }
+      return total
+    }
+
+    /**
+     * SEC-05: Streaming GLB 2.0 / VRM 1.0 validator:
+     * 1. Validates 12-byte GLB header (`glTF` magic, version 2, declared total length in [20, 100MB]).
+     * 2. Validates Chunk 0 (`JSON` 0x4E4F534A, 4-byte aligned, <= 16 MB), pre-parse JSON nesting depth
+     *    (`<= 64`, blocking UniJSON stack-overflow payloads), valid JSON object root, and zero external
+     *    non-`data:` `uri` references.
+     * 3. Validates optional Chunk 1 (`BIN\0` 0x004E4942, 4-byte aligned) and exact declared byte count
+     *    with immediate EOF while streaming binary payload in 8 KB chunks without buffering 100 MB in RAM.
+     */
     internal fun copyAndValidateModelStream(
       inputStream: InputStream,
       outputStream: OutputStream?
     ): Pair<Boolean, Long> {
-      val magicBuffer = ByteArray(4)
-      var magicBytesRead = 0
-      while (magicBytesRead < 4) {
-        val count = inputStream.read(magicBuffer, magicBytesRead, 4 - magicBytesRead)
-        if (count == -1) break
-        magicBytesRead += count
+      val header = ByteArray(12)
+      val headerRead = readFully(inputStream, header, 0, 12)
+      if (headerRead < 12) {
+        return Pair(false, headerRead.toLong())
       }
 
-      if (magicBytesRead < 4) {
-        return Pair(false, magicBytesRead.toLong())
+      val hbb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+      val magic = hbb.int
+      val version = hbb.int
+      val declaredLength = hbb.int.toLong() and 0xFFFFFFFFL
+      if (magic != GLTF_MAGIC_LE || version != GLB_VERSION) {
+        return Pair(false, 12L)
+      }
+      if (declaredLength < 20L || declaredLength > MAX_MODEL_BYTES) {
+        return Pair(false, declaredLength)
       }
 
-      val magic = ByteBuffer.wrap(magicBuffer).order(ByteOrder.LITTLE_ENDIAN).int
-      if (magic != GLTF_MAGIC_LE) {
-        return Pair(false, 4L)
+      val jsonHeader = ByteArray(8)
+      val jsonHeaderRead = readFully(inputStream, jsonHeader, 0, 8)
+      if (jsonHeaderRead < 8) {
+        return Pair(false, 12L + jsonHeaderRead)
+      }
+      val jbb = ByteBuffer.wrap(jsonHeader).order(ByteOrder.LITTLE_ENDIAN)
+      val jsonChunkLenLong = jbb.int.toLong() and 0xFFFFFFFFL
+      val jsonChunkType = jbb.int
+      if (jsonChunkType != GLB_CHUNK_JSON ||
+        jsonChunkLenLong <= 0L ||
+        jsonChunkLenLong > MAX_MODEL_JSON_CHUNK_BYTES.toLong() ||
+        (jsonChunkLenLong % 4L) != 0L ||
+        20L + jsonChunkLenLong > declaredLength
+      ) {
+        return Pair(false, 20L)
       }
 
-      outputStream?.write(magicBuffer, 0, 4)
-      var totalBytes = 4L
-      val buffer = ByteArray(8192)
-      while (true) {
-        val read = inputStream.read(buffer)
-        if (read == -1) break
-        totalBytes += read
-        if (totalBytes > MAX_MODEL_BYTES) {
-          return Pair(false, totalBytes)
+      val jsonChunkLen = jsonChunkLenLong.toInt()
+      val jsonBytes = ByteArray(jsonChunkLen)
+      val jsonRead = readFully(inputStream, jsonBytes, 0, jsonChunkLen)
+      if (jsonRead < jsonChunkLen) {
+        return Pair(false, 20L + jsonRead)
+      }
+
+      val jsonText = String(jsonBytes, Charsets.UTF_8).trimEnd('\u0000', ' ', '\t', '\r', '\n')
+      if (WardrobeStoreManager.validateGlbJsonText(jsonText).isFailure) {
+        return Pair(false, 20L + jsonChunkLenLong)
+      }
+
+      outputStream?.write(header, 0, 12)
+      outputStream?.write(jsonHeader, 0, 8)
+      outputStream?.write(jsonBytes, 0, jsonChunkLen)
+      var totalBytes = 20L + jsonChunkLenLong
+
+      if (totalBytes < declaredLength) {
+        val binHeader = ByteArray(8)
+        val binHeaderRead = readFully(inputStream, binHeader, 0, 8)
+        if (binHeaderRead < 8) {
+          return Pair(false, totalBytes + binHeaderRead)
         }
-        outputStream?.write(buffer, 0, read)
+        val bbb = ByteBuffer.wrap(binHeader).order(ByteOrder.LITTLE_ENDIAN)
+        val binChunkLen = bbb.int.toLong() and 0xFFFFFFFFL
+        val binChunkType = bbb.int
+        if (binChunkType != GLB_CHUNK_BIN ||
+          (binChunkLen % 4L) != 0L ||
+          totalBytes + 8L + binChunkLen != declaredLength
+        ) {
+          return Pair(false, totalBytes + 8L)
+        }
+        outputStream?.write(binHeader, 0, 8)
+        totalBytes += 8L
+
+        val buffer = ByteArray(8192)
+        var remaining = binChunkLen
+        while (remaining > 0L) {
+          val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+          val read = inputStream.read(buffer, 0, toRead)
+          if (read == -1) {
+            return Pair(false, totalBytes)
+          }
+          totalBytes += read
+          if (totalBytes > MAX_MODEL_BYTES) {
+            return Pair(false, totalBytes)
+          }
+          outputStream?.write(buffer, 0, read)
+          remaining -= read
+        }
       }
+
+      // Reject any trailing bytes beyond declared GLB length (prevents polyglot/smuggled tail or >100MB stream)
+      val trailingByte = inputStream.read()
+      if (trailingByte != -1) {
+        return Pair(false, totalBytes + 1L)
+      }
+
       outputStream?.flush()
       return Pair(true, totalBytes)
     }
@@ -278,6 +366,23 @@ class DataRepository(
   private val pairedPeerStoreManager = LanPairedPeerStoreManager(prefs, cryptoManager, repoLock)
   private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager, wardrobeStoreManager, socraticDebateStoreManager, scrapbookStoreManager, creatorPackStoreManager, assistantVaultStoreManager, ioDispatcher)
   private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock, ioDispatcher)
+  private val closed = AtomicBoolean(false)
+
+  /**
+   * Idempotently closes both underlying SQLite helpers (`companion_memory.db` and `rag_study_vault.db`)
+   * so background workers and ViewModel lifecycles never leak native SQLite FDs or WAL `-shm` mappings.
+   */
+  override fun close() {
+    if (!closed.compareAndSet(false, true)) return
+    runCatching { chatAndMemoryStore.close() }
+    runCatching { ragStoreManager.close() }
+  }
+
+  internal val isClosedForTest: Boolean
+    get() = closed.get()
+
+  internal fun sqliteHelperCloseCountsForTest(): Pair<Int, Int> =
+    chatAndMemoryStore.dbHelperCloseCountForTest() to ragStoreManager.sqliteHelperCloseCountForTest()
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
   fun saveSettings(settings: CompanionSettings) = settingsStore.saveSettings(settings)
@@ -320,6 +425,12 @@ class DataRepository(
     override: ((List<String>, List<android.content.ContentValues>, List<android.content.ContentValues>, List<android.content.ContentValues>) -> Unit)?
   ) {
     chatAndMemoryStore.sqliteSyncCommitOverrideForTest = override
+  }
+  internal fun setCrossDbSyncTestDriverForTest(driver: ChatAndMemoryStore.CrossDbSyncTestDriver?) {
+    chatAndMemoryStore.crossDbSyncTestDriver = driver
+  }
+  internal fun setOnInsertOrUpdateMessageForTest(callback: ((ChatMessage) -> Unit)?) {
+    chatAndMemoryStore.onInsertOrUpdateMessageForTest = callback
   }
   fun applyMergedSyncBundleWithLocalCatchup(merged: CompanionSyncBundle, exportedLocalBundle: CompanionSyncBundle): CompanionSyncBundle {
     val result = chatAndMemoryStore.applyMergedSyncBundleWithLocalCatchup(merged, exportedLocalBundle)

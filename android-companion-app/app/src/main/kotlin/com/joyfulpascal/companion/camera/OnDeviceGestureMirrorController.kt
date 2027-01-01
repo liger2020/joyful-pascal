@@ -10,6 +10,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.ImageReader
 import android.os.Handler
@@ -147,6 +149,7 @@ class AndroidFrontCameraGestureBackend(
   }
 
   private val lock = Any()
+  private val lumaLock = Any()
   private val lumaScratch = ByteArray(CAPTURE_WIDTH * CAPTURE_HEIGHT)
   private var cameraDevice: CameraDevice? = null
   private var captureSession: CameraCaptureSession? = null
@@ -240,8 +243,11 @@ class AndroidFrontCameraGestureBackend(
             return@use
           }
           lastAnalyzedMs = nowMs
-          if (extractYPlaneToScratch(img, lumaScratch)) {
-            onLumaFrame(lumaScratch, CAPTURE_WIDTH, CAPTURE_HEIGHT, nowMs)
+          synchronized(lumaLock) {
+            if (!openFlag) return@use
+            if (extractYPlaneToScratch(img, lumaScratch)) {
+              onLumaFrame(lumaScratch, CAPTURE_WIDTH, CAPTURE_HEIGHT, nowMs)
+            }
           }
         }
       }, bgHandler)
@@ -339,40 +345,47 @@ class AndroidFrontCameraGestureBackend(
         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
         set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
       }
-      @Suppress("DEPRECATION")
-      camera.createCaptureSession(
-        listOf(surface),
-        object : CameraCaptureSession.StateCallback() {
-          override fun onConfigured(session: CameraCaptureSession) {
-            synchronized(lock) {
-              if (!openFlag || cameraDevice == null) {
-                runCatching { session.close() }
-                return
-              }
-              captureSession = session
-              try {
-                session.setRepeatingRequest(requestBuilder.build(), null, bgHandler)
-                mainHandler.post { onActiveChanged(true) }
-              } catch (e: Exception) {
-                stopSynchronously()
-                mainHandler.post {
-                  onActiveChanged(false)
-                  onError("Failed to start gesture mirror capture: ${e.message}")
-                }
-              }
+      val sessionCallback = object : CameraCaptureSession.StateCallback() {
+        override fun onConfigured(session: CameraCaptureSession) {
+          var configError: Exception? = null
+          synchronized(lock) {
+            if (!openFlag || cameraDevice == null) {
+              runCatching { session.close() }
+              return
+            }
+            captureSession = session
+            try {
+              session.setRepeatingRequest(requestBuilder.build(), null, bgHandler)
+              mainHandler.post { onActiveChanged(true) }
+            } catch (e: Exception) {
+              configError = e
             }
           }
-
-          override fun onConfigureFailed(session: CameraCaptureSession) {
+          val err = configError
+          if (err != null) {
             stopSynchronously()
             mainHandler.post {
               onActiveChanged(false)
-              onError("Front camera gesture mirror configuration failed.")
+              onError("Failed to start gesture mirror capture: ${err.message}")
             }
           }
-        },
-        bgHandler
+        }
+
+        override fun onConfigureFailed(session: CameraCaptureSession) {
+          stopSynchronously()
+          mainHandler.post {
+            onActiveChanged(false)
+            onError("Front camera gesture mirror configuration failed.")
+          }
+        }
+      }
+      val sessionConfig = SessionConfiguration(
+        SessionConfiguration.SESSION_REGULAR,
+        listOf(OutputConfiguration(surface)),
+        { command -> bgHandler.post(command) },
+        sessionCallback
       )
+      camera.createCaptureSession(sessionConfig)
     } catch (e: Exception) {
       stopSynchronously()
       mainHandler.post {
@@ -383,6 +396,7 @@ class AndroidFrontCameraGestureBackend(
   }
 
   override fun stopSynchronously() {
+    val threadToJoin: HandlerThread?
     synchronized(lock) {
       openFlag = false
       runCatching { captureSession?.stopRepeating() }
@@ -396,12 +410,18 @@ class AndroidFrontCameraGestureBackend(
       runCatching { imageReader?.close() }
       imageReader = null
 
-      // Wipe in-RAM scratch buffer so no frame bytes persist in memory after teardown
-      lumaScratch.fill(0)
       lastAnalyzedMs = Long.MIN_VALUE
 
-      // Stop background HandlerThread strictly AFTER closing Camera2 resources
-      stopBackgroundThreadLocked()
+      // Stop background HandlerThread strictly AFTER closing Camera2 resources; join OUTSIDE synchronized(lock).
+      threadToJoin = stopBackgroundThreadLocked()
+    }
+    // Join strictly OUTSIDE synchronized(lock) so Camera2 callbacks waiting on lock never deadlock for 300ms.
+    joinBackgroundThreadOutsideLock(threadToJoin)
+    // Wipe in-RAM scratch buffer after join completes and under lumaLock so no frame bytes persist or race.
+    synchronized(lumaLock) {
+      if (!openFlag) {
+        lumaScratch.fill(0)
+      }
     }
   }
 
@@ -432,22 +452,34 @@ class AndroidFrontCameraGestureBackend(
     }
   }
 
-  private fun stopBackgroundThreadLocked() {
+  private fun stopBackgroundThreadLocked(): HandlerThread? {
     val thread = backgroundThread
     backgroundThread = null
     backgroundHandler = null
-    if (thread != null) {
-      thread.quitSafely()
-      // Never self-join when Camera2 error/disconnect callbacks invoke stopSynchronously() on bgHandler
-      if (Thread.currentThread() !== thread) {
-        try {
-          thread.join(300L)
-        } catch (_: InterruptedException) {
-          Thread.currentThread().interrupt()
-        }
+    thread?.quitSafely()
+    return thread
+  }
+
+  private fun joinBackgroundThreadOutsideLock(thread: HandlerThread?) {
+    // Never self-join when Camera2 error/disconnect callbacks invoke stopSynchronously() on bgHandler
+    if (thread != null && Thread.currentThread() !== thread) {
+      try {
+        thread.join(300L)
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
       }
     }
   }
+
+  internal fun runUnderLockForTest(action: () -> Unit) = synchronized(lock) { action() }
+  internal fun setBackgroundThreadForTest(thread: HandlerThread?) {
+    synchronized(lock) { backgroundThread = thread }
+  }
+  internal fun fillLumaScratchForTest(value: Byte) {
+    synchronized(lumaLock) { lumaScratch.fill(value) }
+  }
+  internal fun isLumaScratchZeroedForTest(): Boolean =
+    synchronized(lumaLock) { lumaScratch.all { it == 0.toByte() } }
 }
 
 /**
@@ -575,9 +607,13 @@ class OnDeviceGestureMirrorController(
     val wasRunning = synchronized(lock) {
       val prev = isRunning || backend.isSessionOpen
       isRunning = false
-      backend.stopSynchronously()
-      analyzer.reset()
       prev
+    }
+    backend.stopSynchronously()
+    synchronized(lock) {
+      if (!isRunning) {
+        analyzer.reset()
+      }
     }
     if (wasRunning) {
       onActiveChanged(false)
